@@ -75,15 +75,22 @@ final class Engine {
     static volatile int pool = 50;
     /** Which list is read: 0 the verified followers, 1 whom the account follows, 2 all its followers. */
     static volatile int source;
-    /** The running (or last) task's kind: 0 gold accounts, 1 crypto accounts. */
+    /** The running (or last) task's kind: 0 gold accounts, 1 crypto, 2 business people. */
     static volatile int taskKind;
-    // A crypto task's choices.
-    private static List<Pattern> cryptoWords = new ArrayList<>();
-    private static long cryptoMin;
-    private static long cryptoMax;
-    private static boolean cryptoMore;
-    /** Which badges a crypto account may have: 0 any, 1 any verified, 2 blue, 3 gold. */
-    private static int cryptoBadge;
+
+    /** A keyword task's choices (Crypto, business people). */
+    static final class KeywordJob {
+        int kind = 1;                                           // (the page it belongs to: 1 crypto, 2 business people)
+        String title = "crypto";
+        List<Pattern> words = new ArrayList<>();
+        long min;
+        long max;                                               // (0: no limit)
+        boolean followersMore;
+        int badge;                                              // (0 any, 1 any verified, 2 blue, 3 gold)
+        Set<String> countries = new HashSet<>();                // (empty: the country is not read)
+    }
+
+    private static KeywordJob job = new KeywordJob();
     /** The direct way's failures in a row (after 3 the task keeps to the page and its scrolling). */
     private static int directFails;
     /** The direct «About» check's failures in a row (after 3 the task keeps to the «About» page). */
@@ -144,10 +151,9 @@ final class Engine {
         return true;
     }
 
-    /** A crypto task: accounts that name crypto in their username, name or bio, within the followers' bounds. */
-    static synchronized boolean startCrypto(Context context, Store store, String seed, int count, int listSize, int from,
-                                            int perList, List<String> words, long min, long max, boolean followsMore,
-                                            int badges) {
+    /** A keyword task: accounts naming the words, with the badge, followers and (if chosen) countries asked. */
+    static synchronized boolean startKeyword(Context context, Store store, String seed, int count, int listSize, int from,
+                                             int perList, KeywordJob chosen) {
         if (running) {
             return false;
         }
@@ -159,12 +165,8 @@ final class Engine {
         pool = listSize;
         source = from;
         maxPerList = perList;
-        taskKind = 1;
-        cryptoWords = Text.wordPatterns(words);
-        cryptoMin = min;
-        cryptoMax = max;
-        cryptoMore = followsMore;
-        cryptoBadge = badges;
+        job = chosen;
+        taskKind = chosen.kind;
         status = "يبدأ...";
         thread = new Thread(() -> run(store, seed, count, listSize, new HashSet<String>()), "extract");
         thread.start();
@@ -173,7 +175,7 @@ final class Engine {
     }
 
     private static boolean badgeWanted(String badge) {
-        switch (cryptoBadge) {
+        switch (job.badge) {
             case 1:
                 return "blue".equals(badge) || "gold".equals(badge) || "grey".equals(badge);
             case 2:
@@ -186,17 +188,33 @@ final class Engine {
     }
 
     private static String badgeRule() {
-        return cryptoBadge == 1 ? "موثّق فقط (أزرق أو ذهبي أو رمادي)" : cryptoBadge == 2 ? "العلامة الزرقاء فقط"
-            : cryptoBadge == 3 ? "العلامة الذهبية فقط" : "الكل";
+        return job.badge == 1 ? "موثّق فقط (أزرق أو ذهبي أو رمادي)" : job.badge == 2 ? "العلامة الزرقاء فقط"
+            : job.badge == 3 ? "العلامة الذهبية فقط" : "الكل";
     }
 
-    private static String extractCrypto(Store store, String seed, int count, int listSize) {
-        log("🪙 بدء استخراج " + count + " حساب crypto من @" + seed + " (" + sourceName() + ")");
+    private static String countriesText(Set<String> codes) {
+        StringBuilder names = new StringBuilder();
+        for (String code : Text.CODES) {
+            if (codes.contains(code)) {
+                names.append(names.length() > 0 ? "، " : "").append(Text.nameOf(code));
+            }
+        }
+        return names.toString();
+    }
+
+    /**
+     * A keyword task: from the list of each account in the search list, the accounts that name the words in their
+     * username, name or bio, with the badge and followers asked; their country is read last (the slowest step), and
+     * only when countries were chosen. Accounts that match widen the search.
+     */
+    private static String extractKeyword(Store store, String seed, int count, int listSize) {
+        boolean placed = !job.countries.isEmpty();
+        log("🔍 بدء استخراج " + count + " حساب (" + job.title + ") من @" + seed + " (" + sourceName() + ")");
         log("📋 المفحوصون مسبقًا: " + store.checkedCount() + " | قائمة البحث: " + store.queueSize() + "/" + listSize
             + " | الحد لكل قائمة: " + maxPerList);
-        log("📏 المتابعون من " + cryptoMin + " إلى " + (cryptoMax > 0 ? String.valueOf(cryptoMax) : "بلا حد")
-            + (cryptoMore ? " | ومتابعوه أكثر ممن يتابعهم" : ""));
-        log("🔖 التوثيق: " + badgeRule());
+        log("📏 المتابعون من " + job.min + " إلى " + (job.max > 0 ? String.valueOf(job.max) : "بلا حد")
+            + (job.followersMore ? " | ومتابعوه أكثر ممن يتابعهم" : ""));
+        log("🔖 التوثيق: " + badgeRule() + (placed ? " | الدول: " + countriesText(job.countries) : ""));
         if (!Web.onMain(Web::loggedIn, 5_000, false)) {
             return "🔴 لم تسجّل الدخول - اضغط «تسجيل الدخول» أولًا";
         }
@@ -205,10 +223,12 @@ final class Engine {
         int checkedNow = 0;
         int duplicates = 0;
         int cached = 0;
-        int notCrypto = 0;
-        int outside = 0;
-        int unknown = 0;
+        int notMatching = 0;
         int notVerified = 0;
+        int outside = 0;
+        int elsewhere = 0;
+        int unknown = 0;
+        int noLocation = 0;
         while (done < count) {
             checkStop();
             String current = store.poll();
@@ -218,6 +238,9 @@ final class Engine {
             ListRead read = readList(store, current);
             if (read.end != null) {
                 return read.end;
+            }
+            if (read.crashed) {
+                noLocation = 0;
             }
             if (read.cells == null) {
                 continue;
@@ -241,11 +264,12 @@ final class Engine {
                     continue;
                 }
                 boolean badgeOk = badgeWanted(user.badge);
-                if (!badgeOk && (user.fromPage || user.followers < 0)) {
+                boolean needData = user.fromPage || user.followers < 0;
+                if (!badgeOk && needData) {
                     notVerified++;                              // (nothing asked from X for one that cannot be kept)
                     continue;
                 }
-                if (user.fromPage || user.followers < 0) {      // (no bio nor counts in hand: the account's data)
+                if (needData) {                                 // (no bio nor counts in hand: the account's data)
                     status("يقرأ بيانات @" + user.username);
                     JSONObject data = userData(user.username);
                     sleep(1_000);
@@ -261,40 +285,103 @@ final class Engine {
                     user.following = data.optLong("following", -1);
                 }
                 checkedNow++;
-                store.addChecked(user.username);
-                if (!Text.mentions(user.username + " " + user.name + " " + user.bio, cryptoWords)) {
-                    notCrypto++;
+                if (!Text.mentions(user.username + " " + user.name + " " + user.bio, job.words)) {
+                    store.addChecked(user.username);
+                    notMatching++;
                     continue;
                 }
-                if (store.addToQueue(user.username, listSize)) {
+                if (!placed && store.addToQueue(user.username, listSize)) {
                     log("      ➕ @" + user.username + " - أُضيف لقائمة البحث (" + store.queueSize() + "/" + listSize + ")");
                 }
                 if (!badgeOk) {
+                    store.addChecked(user.username);
                     notVerified++;                              // (it may widen the search, but it is not kept)
                     continue;
                 }
-                boolean within = user.followers >= cryptoMin && (cryptoMax <= 0 || user.followers <= cryptoMax)
-                    && (!cryptoMore || user.followers > user.following);
+                boolean within = user.followers >= job.min && (job.max <= 0 || user.followers <= job.max)
+                    && (!job.followersMore || user.followers > user.following);
                 if (!within) {
+                    store.addChecked(user.username);
                     outside++;
-                    log("      ⏭️ @" + user.username + " - crypto | متابعوه " + user.followers + " | يتابع " + user.following
-                        + " (خارج الشروط)");
+                    log("      ⏭️ @" + user.username + " - " + job.title + " | متابعوه " + user.followers + " | يتابع "
+                        + user.following + " (خارج الشروط)");
                     continue;
+                }
+                String countryName = null;
+                if (placed) {
+                    status("يفحص موقع @" + user.username);
+                    int before = Web.generation;
+                    String location = locationOf(user.username, false);
+                    if (Web.generation != before) {
+                        log("🔄 المتصفح انهار أثناء فحص الموقع - إعادة تشغيله...");
+                        log("✅ تم إعادة تشغيل المتصفح");
+                        noLocation = 0;
+                        break;
+                    }
+                    if (location == null) {
+                        noLocation++;
+                        log("      ❌ @" + user.username + " - تعذّر قراءة الموقع (متتالي: " + noLocation + ")");
+                        if (noLocation >= NO_LOCATION_STOP) {
+                            log("🔴 إيقاف - " + noLocation + " بدون موقع متتالية");
+                            return "🔴 توقفت المهمة: " + noLocation + " حسابات متتالية تعذّرت قراءة موقعها - " + done + "/" + count;
+                        } else if (noLocation >= NO_LOCATION_CHECK) {
+                            log("⚠️ " + noLocation + " بدون موقع - التحقق من الجلسة...");
+                            int session = checkSession();
+                            if (session == FAILED) {
+                                log("🔄 إعادة تشغيل المتصفح...");
+                                freshBrowser();
+                                noLocation = 0;
+                                break;
+                            }
+                            if (session == SIGNED_OUT || session == LOCKED) {
+                                return session == LOCKED ? LOCKED_END : SIGNED_OUT_END;
+                            }
+                            log("✅ الجلسة صالحة - متابعة");
+                            noLocation = 0;
+                        } else if (noLocation == NO_LOCATION_PAUSE) {
+                            log("⏸️ توقف دقيقة (" + NO_LOCATION_PAUSE + " بدون موقع)...");
+                            pause(60_000);
+                            log("▶️ استئناف...");
+                        }
+                        sleep(2_000);
+                        continue;                               // (not counted as checked: read again later)
+                    }
+                    noLocation = 0;
+                    store.addChecked(user.username);
+                    String country = location.isEmpty() ? null : Text.countryOf(location, job.countries);
+                    if (country == null) {
+                        elsewhere++;
+                        log("      ❌ @" + user.username + " - " + (location.isEmpty() ? "لا يوجد موقع مذكور" : location));
+                        sleep(2_000);
+                        continue;
+                    }
+                    countryName = Text.nameOf(country);
+                    if (store.addToQueue(user.username, listSize)) {
+                        log("      ➕ @" + user.username + " - أُضيف لقائمة البحث (" + store.queueSize() + "/" + listSize + ")");
+                    }
+                } else {
+                    store.addChecked(user.username);
                 }
                 if (done >= count) {
                     break;
                 }
-                store.addCryptoResult(user.username, user.name, user.bio, user.followers, user.following, user.image, current);
+                store.addCryptoResult(user.username, user.name, user.bio, user.followers, user.following, user.image,
+                    current, countryName);
                 done++;
                 found++;
-                log("      ✅ @" + user.username + " - crypto " + badgeName(user.badge) + " | متابعوه " + user.followers
-                    + " | يتابع " + user.following + " - تم الاستخراج (" + done + "/" + count + ")");
+                log("      ✅ @" + user.username + " - " + job.title + " " + badgeName(user.badge)
+                    + (countryName != null ? " من " + countryName : "") + " | متابعوه " + user.followers + " | يتابع "
+                    + user.following + " - تم الاستخراج (" + done + "/" + count + ")");
+                if (placed) {
+                    sleep(2_000);
+                }
             }
             if (found > 0) {
                 log("      ✅ الإجمالي: " + done + "/" + count);
             }
-            log("   📊 قائمة البحث: " + store.queueSize() + "/" + listSize + " | مكرر: " + duplicates + " | ليس crypto: "
-                + notCrypto + " | غير موثّق: " + notVerified + " | خارج الشروط: " + outside + " | تعذّرت بياناته: " + unknown + " | مفحوص: "
+            log("   📊 قائمة البحث: " + store.queueSize() + "/" + listSize + " | مكرر: " + duplicates + " | لا يطابق: "
+                + notMatching + " | غير موثّق: " + notVerified + " | خارج الشروط: " + outside
+                + (placed ? " | خارج الدول: " + elsewhere : "") + " | تعذّرت بياناته: " + unknown + " | مفحوص: "
                 + store.checkedCount() + " | مؤقت: " + cached);
             sleep(SCROLL_DELAY);
         }
@@ -324,7 +411,7 @@ final class Engine {
         }, 5_000, false);
         String end;
         try {
-            end = taskKind == 1 ? extractCrypto(store, seed, count, listSize) : extract(store, seed, count, listSize, allowed);
+            end = taskKind == 0 ? extract(store, seed, count, listSize, allowed) : extractKeyword(store, seed, count, listSize);
         } catch (Stop stop) {
             end = "⛔ أُوقفت المهمة - " + done + "/" + count;
         } catch (Throwable t) {

@@ -77,6 +77,14 @@ public final class TextTest {
         same(String.valueOf(Text.mentions("", crypto)), "false");
         same(String.join("|", Text.wordsIn("a, b\nc\n\na")), "a|b|c");
 
+        // Business people.
+        java.util.List<java.util.regex.Pattern> business = Text.wordPatterns(Text.wordsIn(Text.BUSINESS_WORDS));
+        same(String.valueOf(Text.mentions("Founder & CEO at Acme", business)), "true");
+        same(String.valueOf(Text.mentions("رجل أعمال سعودي", business)), "true");
+        same(String.valueOf(Text.mentions("الرئيس التنفيذي لشركة النخبة", business)), "true");
+        same(String.valueOf(Text.mentions("عضو مجلس الإدارة في بنك", business)), "true");
+        same(String.valueOf(Text.mentions("مؤسسة خيرية | Football fan", business)), "false");
+
         // CSV cells.
         same(Text.csvCell("a \"quoted\" name"), "\"a \"\"quoted\"\" name\"");
         same(Text.csvCell("two\nlines"), "\"two lines\"");

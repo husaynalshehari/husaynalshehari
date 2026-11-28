@@ -117,38 +117,10 @@ public final class MainActivity extends Activity {
     private TextView logView;
 
     private boolean onBrowserTab;
-    private int view;                                           // (0 the panel, 1 crypto, 2 the browser)
-    // The crypto page.
-    private Store cryptoStore;
-    private ScrollView cryptoPanel;
-    private Button tabCrypto;
-    private EditText cSeed;
-    private EditText cTarget;
-    private EditText cMin;
-    private EditText cMax;
-    private EditText cWords;
-    private EditText cPool;
-    private EditText cPerList;
-    private RadioButton cFromFollowing;
-    private RadioButton cFromAll;
-    private RadioButton cFromVerified;
-    private CheckBox cMore;
-    private RadioButton cBadgeAny;
-    private RadioButton cBadgeVerified;
-    private RadioButton cBadgeBlue;
-    private RadioButton cBadgeGold;
-    private Button cReset;
-    private Button cStart;
-    private Button cStop;
-    private Button cSave;
-    private Button cShare;
-    private Button cCopy;
-    private Button cLinks;
-    private Button cEdit;
-    private Button cClear;
-    private TextView cProgress;
-    private TextView cResults;
-    private TextView cLog;
+    private int view;                                           // (0 the panel, 1 crypto, 2 business people, 3 the browser)
+    // The keyword pages: Crypto, and business people.
+    private KeywordTab cryptoTab;
+    private KeywordTab businessTab;
     private boolean waitingLogin;
     private boolean waitingToken;
     private int homeTicks;
@@ -162,14 +134,18 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         store = Store.get(this);
-        cryptoStore = Store.crypto(this);
+        cryptoTab = new KeywordTab(1, "c_", "Crypto", "Crypto", "crypto", "crypto", Store.crypto(this), Text.CRYPTO_WORDS,
+            10_000, false);
+        businessTab = new KeywordTab(2, "b_", "أعمال", "الأعمال", "أعمال", "business", Store.business(this),
+            Text.BUSINESS_WORDS, 0, true);
         prefs = getSharedPreferences("extract", MODE_PRIVATE);
         drawBehindBars();
         setContentView(buildPage());
         Web.showIn(stage, this);
         Engine.listener = refresher;
         restoreInputs();
-        restoreCrypto();
+        restoreKeyword(cryptoTab);
+        restoreKeyword(businessTab);
         showTab(false);
         refresh();
     }
@@ -222,7 +198,7 @@ public final class MainActivity extends Activity {
             }
             return;
         }
-        if (view == 1) {
+        if (view == 1 || view == 2) {
             showView(0);
             return;
         }
@@ -268,19 +244,23 @@ public final class MainActivity extends Activity {
 
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(16), dp(8), dp(10), dp(8));
-        bar.addView(text("المستخرج", 19, Color.WHITE, true), new LinearLayout.LayoutParams(0, WRAP, 1));
+        bar.setPadding(dp(10), dp(8), dp(10), dp(8));
         tabPanel = tab("اللوحة");
         tabPanel.setOnClickListener(v -> showTab(false));
-        tabCrypto = tab("Crypto");
-        tabCrypto.setOnClickListener(v -> showView(1));
+        for (KeywordTab t : new KeywordTab[] {cryptoTab, businessTab}) {
+            t.tabButton = tab(t.label);
+            t.tabButton.setOnClickListener(v -> showView(t.kind));
+        }
         tabBrowser = tab("المتصفح");
         tabBrowser.setOnClickListener(v -> showTab(true));
-        LinearLayout.LayoutParams tabSize = new LinearLayout.LayoutParams(WRAP, dp(36));
-        tabSize.setMarginStart(dp(6));
-        bar.addView(tabPanel, tabSize);
-        bar.addView(tabCrypto, new LinearLayout.LayoutParams(tabSize));
-        bar.addView(tabBrowser, new LinearLayout.LayoutParams(tabSize));
+        Button[] tabs = {tabPanel, cryptoTab.tabButton, businessTab.tabButton, tabBrowser};
+        for (int i = 0; i < tabs.length; i++) {                // (the four share the bar: the app's name is on its icon)
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, dp(36), 1);
+            if (i > 0) {
+                size.setMarginStart(dp(6));
+            }
+            bar.addView(tabs[i], size);
+        }
         root.addView(bar, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         FrameLayout content = new FrameLayout(this);
@@ -310,8 +290,10 @@ public final class MainActivity extends Activity {
         list.setPadding(dp(12), dp(12), dp(12), dp(24));
         panel.addView(list, new FrameLayout.LayoutParams(MATCH, WRAP));
         content.addView(panel, new FrameLayout.LayoutParams(MATCH, MATCH));
-        cryptoPanel = cryptoPage();
-        content.addView(cryptoPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
+        for (KeywordTab t : new KeywordTab[] {cryptoTab, businessTab}) {
+            t.page = keywordPage(t);
+            content.addView(t.page, new FrameLayout.LayoutParams(MATCH, MATCH));
+        }
 
         list.addView(accountCard());
         list.addView(taskCard());
@@ -362,23 +344,7 @@ public final class MainActivity extends Activity {
         maxFollowersInput = input("10000", InputType.TYPE_CLASS_NUMBER);
         add(card, maxFollowersInput, 4);
         add(card, text("الدول", 13, INK, true), 10);
-        LinearLayout grid = new LinearLayout(this);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout line = null;
-        for (int i = 0; i < Text.CODES.length; i++) {
-            if (i % 3 == 0) {
-                line = new LinearLayout(this);
-                grid.addView(line, new LinearLayout.LayoutParams(MATCH, WRAP));
-            }
-            CheckBox box = new CheckBox(this);
-            box.setText(Text.NAMES[i]);
-            box.setTextColor(INK);
-            box.setTextSize(14);
-            box.setButtonTintList(ColorStateList.valueOf(BLUE));
-            line.addView(box, new LinearLayout.LayoutParams(0, WRAP, 1));
-            countryBoxes.put(Text.CODES[i], box);
-        }
-        add(card, grid, 2);
+        add(card, countryGrid(countryBoxes), 2);
         add(card, text("يمرّر القائمة حتى نهايتها. يُفحص موقع كل الحسابات حتى تكتمل قائمة البحث، ثم يُفتح موقع "
             + "الحسابات الذهبية فقط، وكل حساب يُبحث فيه يُعوَّض بغيره فتبقى القائمة مكتملة. تُحفظ الحسابات الذهبية "
             + "فقط (الشركات والمنظمات).", 12, MUTED, false), 6);
@@ -405,10 +371,10 @@ public final class MainActivity extends Activity {
         add(card, backgroundRow, 10);
 
         editListButton = secondary("✏️  تعديل قائمة البحث");
-        editListButton.setOnClickListener(v -> editSearchList());
+        editListButton.setOnClickListener(v -> editSearchListOf(store));
         add(card, editListButton, 10);
         listButton = secondary("⬇  تنزيل يوزرات قائمة البحث");
-        listButton.setOnClickListener(v -> saveSearchList());
+        listButton.setOnClickListener(v -> saveSearchListOf(store, "search-list"));
         add(card, listButton, 10);
         resetButton = secondary("تصفير البحث (قائمة البحث والمفحوصين)");
         resetButton.setOnClickListener(v -> resetSearch());
@@ -439,7 +405,7 @@ public final class MainActivity extends Activity {
         collectedText = text("", 13, INK, false);
         add(card, collectedText, 14);
         collectedButton = secondary("⬇  تنزيل كل اليوزرات المجموعة");
-        collectedButton.setOnClickListener(v -> saveCollected());
+        collectedButton.setOnClickListener(v -> saveCollectedOf(store, "all-usernames"));
         add(card, collectedButton, 6);
         add(card, text("ملف CSV يفتح في Excel و Google Sheets. لا يُرسل شيء إلى أي خادم: كل شيء على جوالك.", 12, MUTED, false), 8);
         return card;
@@ -457,19 +423,21 @@ public final class MainActivity extends Activity {
     }
 
     private void showTab(boolean browser) {
-        showView(browser ? 2 : 0);
+        showView(browser ? 3 : 0);
     }
 
-    /** 0: the panel, 1: crypto, 2: the browser. */
+    /** 0: the panel, 1: crypto, 2: business people, 3: the browser. */
     private void showView(int which) {
         view = which;
-        onBrowserTab = which == 2;
+        onBrowserTab = which == 3;
         panel.setVisibility(which == 0 ? View.VISIBLE : View.GONE);
-        cryptoPanel.setVisibility(which == 1 ? View.VISIBLE : View.GONE);
+        cryptoTab.page.setVisibility(which == 1 ? View.VISIBLE : View.GONE);
+        businessTab.page.setVisibility(which == 2 ? View.VISIBLE : View.GONE);
         paintTab(tabPanel, which == 0);
-        paintTab(tabCrypto, which == 1);
-        paintTab(tabBrowser, which == 2);
-        if (which == 2) {
+        paintTab(cryptoTab.tabButton, which == 1);
+        paintTab(businessTab.tabButton, which == 2);
+        paintTab(tabBrowser, which == 3);
+        if (which == 3) {
             hideKeyboard();
         }
     }
@@ -521,7 +489,8 @@ public final class MainActivity extends Activity {
         logView.setText(log.isEmpty() ? "لا شيء بعد." : log);
         blocker.setVisibility(running ? View.VISIBLE : View.GONE);
         banner.setVisibility(running ? View.VISIBLE : View.GONE);
-        refreshCrypto(running);
+        refreshKeyword(cryptoTab, running, log);
+        refreshKeyword(businessTab, running, log);
 
         boolean overlay = Web.canOverlay(this);
         boolean battery = batteryExempt();
@@ -872,15 +841,15 @@ public final class MainActivity extends Activity {
         saveDownload(base + "-" + stamp() + ".csv", "text/csv", results::copyResults, () -> saveResultsOf(results, base));
     }
 
-    /** The search list in a box to edit: one username (or @name, or link) a line, in the order of the search. */
-    private void editSearchList() {
+    /** A search list in a box to edit: one username (or @name, or link) a line, in the order of the search. */
+    private void editSearchListOf(Store list) {
         if (Engine.running) {
             toast("أوقف المهمة أولًا لتعديل قائمة البحث");
             return;
         }
-        List<String> names = store.queueSnapshot();
+        List<String> names = list.queueSnapshot();
         listEditor("تعديل قائمة البحث (" + names.size() + ")",
-            "يوزر أو رابط حساب في كل سطر. الترتيب هو ترتيب البحث، والمكرر يُحذف.", names, this::saveEditedList);
+            "يوزر أو رابط حساب في كل سطر. الترتيب هو ترتيب البحث، والمكرر يُحذف.", names, text -> saveEditedListOf(list, text));
     }
 
     private void editResults() {
@@ -945,7 +914,7 @@ public final class MainActivity extends Activity {
             .show();
     }
 
-    private void saveEditedList(String text) {
+    private void saveEditedListOf(Store list, String text) {
         if (Engine.running) {
             toast("أوقف المهمة أولًا لتعديل قائمة البحث");
             return;
@@ -956,16 +925,16 @@ public final class MainActivity extends Activity {
         if (over > 0) {
             names = names.subList(0, Store.QUEUE_MAX);
         }
-        store.replaceQueue(names);
+        list.replaceQueue(names);
         toast("✅ حُفظت قائمة البحث: " + names.size() + " حساب"
             + (bad[0] > 0 ? "، وتُرك " + bad[0] + " غير صالح" : "")
             + (over > 0 ? "، وحُذف " + over + " فوق الحد " + Store.QUEUE_MAX : ""));
         refresh();
     }
 
-    /** The search list's usernames, one a line, in a text file in «Downloads». */
-    private void saveSearchList() {
-        List<String> names = store.queueSnapshot();
+    /** A search list's usernames, one a line, in a text file in «Downloads». */
+    private void saveSearchListOf(Store list, String base) {
+        List<String> names = list.queueSnapshot();
         if (names.isEmpty()) {
             toast("قائمة البحث فارغة");
             return;
@@ -975,15 +944,15 @@ public final class MainActivity extends Activity {
             text.append('@').append(name).append('\n');
         }
         byte[] data = text.toString().getBytes(StandardCharsets.UTF_8);
-        saveDownload("search-list-" + stamp() + ".txt", "text/plain", out -> out.write(data), this::saveSearchList);
+        saveDownload(base + "-" + stamp() + ".txt", "text/plain", out -> out.write(data), () -> saveSearchListOf(list, base));
     }
 
-    /** Every username read from the followers' pages, once each, in a text file in «Downloads». */
-    private void saveCollected() {
-        if (store.collectedCount() == 0) {
+    /** Every username a task read from the lists, once each, in a text file in «Downloads». */
+    private void saveCollectedOf(Store list, String base) {
+        if (list.collectedCount() == 0) {
             return;
         }
-        saveDownload("all-usernames-" + stamp() + ".txt", "text/plain", store::copyCollected, this::saveCollected);
+        saveDownload(base + "-" + stamp() + ".txt", "text/plain", list::copyCollected, () -> saveCollectedOf(list, base));
     }
 
     private String stamp() {
@@ -1096,10 +1065,72 @@ public final class MainActivity extends Activity {
             });
     }
 
-    // ---------------------------------------------------------------- crypto
+    // ---------------------------------------------------------------- keyword pages (Crypto, business people)
 
-    /** The crypto page: its task (accounts naming crypto, within followers' bounds), its results and the log. */
-    private ScrollView cryptoPage() {
+    /** A keyword page's own things: its task's settings, its files and its widgets. */
+    private static final class KeywordTab {
+        final int kind;                                         // (the task's kind in Engine, and the page's number)
+        final String key;                                       // (its settings' names start so)
+        final String label;                                     // (on its tab)
+        final String name;                                      // (in its words: «بحث Crypto»، «نتائج الأعمال»)
+        final String one;                                       // (an account of it: «حساب crypto»، «حساب أعمال»)
+        final String file;                                      // (its saved files' names start so)
+        final Store store;
+        final String defaultWords;
+        final long defaultMax;
+        final boolean placed;                                   // (its accounts' country is read)
+        final Map<String, CheckBox> countries = new LinkedHashMap<>();
+        Button tabButton;
+        ScrollView page;
+        EditText seed;
+        EditText target;
+        EditText min;
+        EditText max;
+        EditText words;
+        EditText pool;
+        EditText perList;
+        RadioButton fromFollowing;
+        RadioButton fromAll;
+        RadioButton fromVerified;
+        CheckBox more;
+        RadioButton badgeAny;
+        RadioButton badgeVerified;
+        RadioButton badgeBlue;
+        RadioButton badgeGold;
+        Button start;
+        Button stop;
+        Button editList;
+        Button saveList;
+        Button reset;
+        Button save;
+        Button share;
+        Button copy;
+        Button links;
+        Button edit;
+        Button clear;
+        Button collected;
+        TextView collectedText;
+        TextView progress;
+        TextView results;
+        TextView log;
+
+        KeywordTab(int kind, String key, String label, String name, String one, String file, Store store,
+                   String defaultWords, long defaultMax, boolean placed) {
+            this.kind = kind;
+            this.key = key;
+            this.label = label;
+            this.name = name;
+            this.one = one;
+            this.file = file;
+            this.store = store;
+            this.defaultWords = defaultWords;
+            this.defaultMax = defaultMax;
+            this.placed = placed;
+        }
+    }
+
+    /** A keyword page: its task (accounts naming its words, with the badge, followers and countries asked), results, log. */
+    private ScrollView keywordPage(KeywordTab t) {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(PAPER);
         scroll.setFillViewport(true);
@@ -1109,144 +1140,197 @@ public final class MainActivity extends Activity {
         list.setPadding(dp(12), dp(12), dp(12), dp(24));
         scroll.addView(list, new FrameLayout.LayoutParams(MATCH, WRAP));
 
-        LinearLayout task = card("استخراج حسابات Crypto");
-        add(task, text("حسابات تذكر crypto في يوزرها أو اسمها أو نبذتها، بعدد متابعين تختاره. لا يُفحص الموقع.", 12, MUTED, false), 4);
+        LinearLayout task = card(t.placed ? "استخراج رجال الأعمال" : "استخراج حسابات Crypto");
+        add(task, text(t.placed
+            ? "حسابات موثّقة من الدول التي تختارها، يذكر اسمها أو نبذتها أنه رئيس تنفيذي أو مؤسس أو رجل أعمال أو مستثمر "
+                + "وما شابه. الموقع يُفحص آخر شيء، للحسابات المطابقة فقط."
+            : "حسابات تذكر crypto في يوزرها أو اسمها أو نبذتها، بعدد متابعين تختاره. لا يُفحص الموقع.", 12, MUTED, false), 4);
         add(task, text("ابدأ من حساب", 13, INK, true), 10);
-        cSeed = input("يوزر أو رابط، مثل: binance",
+        t.seed = input(t.placed ? "يوزر أو رابط حساب" : "يوزر أو رابط، مثل: binance",
             InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_URI);
-        add(task, cSeed, 4);
+        add(task, t.seed, 4);
         add(task, text("اجمع من", 13, INK, true), 10);
         RadioGroup from = new RadioGroup(this);
         from.setOrientation(RadioGroup.VERTICAL);
-        cFromFollowing = radio("الذين يتابعهم الحساب (Following)");
-        cFromAll = radio("كل متابعيه (Followers)");
-        cFromVerified = radio("متابعيه الموثّقين فقط");
-        from.addView(cFromFollowing);
-        from.addView(cFromAll);
-        from.addView(cFromVerified);
+        t.fromFollowing = radio("الذين يتابعهم الحساب (Following)");
+        t.fromAll = radio("كل متابعيه (Followers)");
+        t.fromVerified = radio("متابعيه الموثّقين فقط");
+        from.addView(t.fromFollowing);
+        from.addView(t.fromAll);
+        from.addView(t.fromVerified);
         add(task, from, 2);
         add(task, text("التوثيق", 13, INK, true), 10);
         RadioGroup badges = new RadioGroup(this);
         badges.setOrientation(RadioGroup.VERTICAL);
-        cBadgeVerified = radio("موثّق فقط (أزرق أو ذهبي أو رمادي)");
-        cBadgeBlue = radio("العلامة الزرقاء فقط");
-        cBadgeGold = radio("العلامة الذهبية فقط");
-        cBadgeAny = radio("الكل (موثّق وغير موثّق)");
-        badges.addView(cBadgeVerified);
-        badges.addView(cBadgeBlue);
-        badges.addView(cBadgeGold);
-        badges.addView(cBadgeAny);
+        t.badgeVerified = radio("موثّق فقط (أزرق أو ذهبي أو رمادي)");
+        t.badgeBlue = radio("العلامة الزرقاء فقط");
+        t.badgeGold = radio("العلامة الذهبية فقط");
+        t.badgeAny = radio("الكل (موثّق وغير موثّق)");
+        badges.addView(t.badgeVerified);
+        badges.addView(t.badgeBlue);
+        badges.addView(t.badgeGold);
+        badges.addView(t.badgeAny);
         add(task, badges, 2);
+        if (t.placed) {
+            add(task, text("الدول", 13, INK, true), 10);
+            add(task, countryGrid(t.countries), 2);
+        }
         add(task, text("عدد الحسابات المطلوبة", 13, INK, true), 10);
-        cTarget = input("100", InputType.TYPE_CLASS_NUMBER);
-        add(task, cTarget, 4);
+        t.target = input("100", InputType.TYPE_CLASS_NUMBER);
+        add(task, t.target, 4);
         add(task, text("عدد المتابعين: من … إلى (0 = بلا حد)", 13, INK, true), 10);
-        cMin = input("0", InputType.TYPE_CLASS_NUMBER);
-        cMax = input("10000", InputType.TYPE_CLASS_NUMBER);
-        add(task, row(cMin, cMax), 4);
-        cMore = new CheckBox(this);
-        cMore.setText("متابعوه أكثر من الذين يتابعهم (Followers أكبر من Following)");
-        cMore.setTextColor(INK);
-        cMore.setTextSize(14);
-        cMore.setButtonTintList(ColorStateList.valueOf(BLUE));
-        add(task, cMore, 8);
-        add(task, text("كلمات Crypto (كلمة في كل سطر، و* في آخرها = أي كلمة تبدأ بها)", 13, INK, true), 10);
-        cWords = input("", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        cWords.setSingleLine(false);
-        cWords.setHorizontallyScrolling(false);
-        cWords.setMinLines(4);
-        cWords.setMaxLines(8);
-        cWords.setGravity(Gravity.TOP | Gravity.START);
-        add(task, cWords, 4);
+        t.min = input("0", InputType.TYPE_CLASS_NUMBER);
+        t.max = input(String.valueOf(t.defaultMax), InputType.TYPE_CLASS_NUMBER);
+        add(task, row(t.min, t.max), 4);
+        t.more = new CheckBox(this);
+        t.more.setText("متابعوه أكثر من الذين يتابعهم (Followers أكبر من Following)");
+        t.more.setTextColor(INK);
+        t.more.setTextSize(14);
+        t.more.setButtonTintList(ColorStateList.valueOf(BLUE));
+        add(task, t.more, 8);
+        add(task, text("كلمات " + t.name + " (كلمة في كل سطر، و* في آخرها = أي كلمة تبدأ بها)", 13, INK, true), 10);
+        t.words = input("", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        t.words.setSingleLine(false);
+        t.words.setHorizontallyScrolling(false);
+        t.words.setMinLines(4);
+        t.words.setMaxLines(8);
+        t.words.setGravity(Gravity.TOP | Gravity.START);
+        add(task, t.words, 4);
         add(task, text("حجم قائمة البحث", 13, INK, true), 10);
-        cPool = input("50", InputType.TYPE_CLASS_NUMBER);
-        add(task, cPool, 4);
+        t.pool = input("50", InputType.TYPE_CLASS_NUMBER);
+        add(task, t.pool, 4);
         add(task, text("الحد الأقصى للجمع من كل قائمة", 13, INK, true), 10);
-        cPerList = input("2000", InputType.TYPE_CLASS_NUMBER);
-        add(task, cPerList, 4);
-        cStart = primary("▶  بدء");
-        cStart.setOnClickListener(v -> startCrypto());
-        cStop = danger("■  إيقاف");
-        cStop.setOnClickListener(v -> Engine.stop());
-        add(task, row(cStart, cStop), 12);
-        cProgress = text("", 13, INK, false);
-        cProgress.setLineSpacing(dp(2), 1f);
-        add(task, cProgress, 10);
-        cReset = secondary("تصفير البحث (قائمة البحث والمفحوصين)");
-        cReset.setOnClickListener(v -> confirm("تصفير بحث Crypto", "تُمسح قائمة بحث Crypto (" + cryptoStore.queueSize()
-                + ") وحساباتها المفحوصة (" + cryptoStore.checkedCount() + ")، فتُفحص من جديد بالشروط الحالية. النتائج لا تُمسح.",
+        t.perList = input("2000", InputType.TYPE_CLASS_NUMBER);
+        add(task, t.perList, 4);
+        t.start = primary("▶  بدء");
+        t.start.setOnClickListener(v -> startKeyword(t));
+        t.stop = danger("■  إيقاف");
+        t.stop.setOnClickListener(v -> Engine.stop());
+        add(task, row(t.start, t.stop), 12);
+        t.progress = text("", 13, INK, false);
+        t.progress.setLineSpacing(dp(2), 1f);
+        add(task, t.progress, 10);
+        t.editList = secondary("✏️  تعديل قائمة البحث");
+        t.editList.setOnClickListener(v -> editSearchListOf(t.store));
+        add(task, t.editList, 10);
+        t.saveList = secondary("⬇  تنزيل يوزرات قائمة البحث");
+        t.saveList.setOnClickListener(v -> saveSearchListOf(t.store, t.file + "-search-list"));
+        add(task, t.saveList, 10);
+        t.reset = secondary("تصفير البحث (قائمة البحث والمفحوصين)");
+        t.reset.setOnClickListener(v -> confirm("تصفير بحث " + t.name, "تُمسح قائمة بحث " + t.name + " (" + t.store.queueSize()
+                + ") وحساباتها المفحوصة (" + t.store.checkedCount() + ")، فتُفحص من جديد بالشروط الحالية. النتائج لا تُمسح.",
             () -> {
-                cryptoStore.clearSearch();
+                t.store.clearSearch();
                 refresh();
             }));
-        add(task, cReset, 10);
+        add(task, t.reset, 10);
         list.addView(task);
 
-        LinearLayout results = card("نتائج Crypto");
-        cResults = text("", 14, INK, true);
-        add(results, cResults, 6);
-        cSave = primary("حفظ في التنزيلات");
-        cSave.setOnClickListener(v -> saveResultsOf(cryptoStore, "crypto"));
-        cShare = secondary("مشاركة الملف");
-        cShare.setOnClickListener(v -> shareResultsOf(cryptoStore, "crypto"));
-        add(results, row(cSave, cShare), 10);
-        cCopy = secondary("نسخ الروابط");
-        cCopy.setOnClickListener(v -> copyLinksOf(cryptoStore));
-        cLinks = secondary("⬇  تنزيل الروابط");
-        cLinks.setOnClickListener(v -> saveLinksOf(cryptoStore, "crypto-links"));
-        add(results, row(cCopy, cLinks), 8);
-        cEdit = secondary("✏️  تعديل حسابات Crypto");
-        cEdit.setOnClickListener(v -> editResultsOf(cryptoStore, "حسابات Crypto"));
-        add(results, cEdit, 8);
-        cClear = danger("مسح النتائج");
-        cClear.setOnClickListener(v -> clearResultsOf(cryptoStore));
-        add(results, cClear, 8);
-        add(results, text("ملف CSV فيه اليوزر والاسم والنبذة وعدد المتابعين ومن يتابعهم والرابط.", 12, MUTED, false), 8);
+        LinearLayout results = card("نتائج " + t.name);
+        t.results = text("", 14, INK, true);
+        add(results, t.results, 6);
+        t.save = primary("حفظ في التنزيلات");
+        t.save.setOnClickListener(v -> saveResultsOf(t.store, t.file));
+        t.share = secondary("مشاركة الملف");
+        t.share.setOnClickListener(v -> shareResultsOf(t.store, t.file));
+        add(results, row(t.save, t.share), 10);
+        t.copy = secondary("نسخ الروابط");
+        t.copy.setOnClickListener(v -> copyLinksOf(t.store));
+        t.links = secondary("⬇  تنزيل الروابط");
+        t.links.setOnClickListener(v -> saveLinksOf(t.store, t.file + "-links"));
+        add(results, row(t.copy, t.links), 8);
+        t.edit = secondary("✏️  تعديل حسابات " + t.name);
+        t.edit.setOnClickListener(v -> editResultsOf(t.store, "حسابات " + t.name));
+        add(results, t.edit, 8);
+        t.clear = danger("مسح النتائج");
+        t.clear.setOnClickListener(v -> clearResultsOf(t.store));
+        add(results, t.clear, 8);
+        add(results, text("ملف CSV فيه اليوزر والاسم والنبذة وعدد المتابعين ومن يتابعهم والرابط" + (t.placed ? " والدولة." : "."),
+            12, MUTED, false), 8);
+        t.collectedText = text("", 13, INK, false);
+        add(results, t.collectedText, 12);
+        t.collected = secondary("⬇  تنزيل كل اليوزرات المجموعة");
+        t.collected.setOnClickListener(v -> saveCollectedOf(t.store, t.file + "-all-usernames"));
+        add(results, t.collected, 6);
         list.addView(results);
 
         LinearLayout logs = card("السجل (الأحدث أولًا)");
-        cLog = text("", 12, 0xFF374151, false);
-        cLog.setLineSpacing(dp(2), 1f);
-        add(logs, cLog, 8);
+        t.log = text("", 12, 0xFF374151, false);
+        t.log.setLineSpacing(dp(2), 1f);
+        add(logs, t.log, 8);
         list.addView(logs);
         return scroll;
     }
 
-    private void restoreCrypto() {
-        cSeed.setText(prefs.getString("c_seed", ""));
-        int from = prefs.getInt("c_source", 1);
-        (from == 2 ? cFromAll : from == 0 ? cFromVerified : cFromFollowing).setChecked(true);
-        cTarget.setText(String.valueOf(prefs.getInt("c_target", 100)));
-        cMin.setText(String.valueOf(prefs.getLong("c_min", 0)));
-        cMax.setText(String.valueOf(prefs.getLong("c_max", 10_000)));
-        cMore.setChecked(prefs.getBoolean("c_more", false));
-        int badge = prefs.getInt("c_badge", 1);
-        (badge == 0 ? cBadgeAny : badge == 2 ? cBadgeBlue : badge == 3 ? cBadgeGold : cBadgeVerified).setChecked(true);
-        cWords.setText(prefs.getString("c_words", Text.CRYPTO_WORDS));
-        cPool.setText(String.valueOf(prefs.getInt("c_pool", 50)));
-        cPerList.setText(String.valueOf(prefs.getInt("c_perList", 2000)));
+    /** The countries' boxes, three a line; each goes into boxes under its country's code. */
+    private LinearLayout countryGrid(Map<String, CheckBox> boxes) {
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout line = null;
+        for (int i = 0; i < Text.CODES.length; i++) {
+            if (i % 3 == 0) {
+                line = new LinearLayout(this);
+                grid.addView(line, new LinearLayout.LayoutParams(MATCH, WRAP));
+            }
+            CheckBox box = new CheckBox(this);
+            box.setText(Text.NAMES[i]);
+            box.setTextColor(INK);
+            box.setTextSize(14);
+            box.setButtonTintList(ColorStateList.valueOf(BLUE));
+            line.addView(box, new LinearLayout.LayoutParams(0, WRAP, 1));
+            boxes.put(Text.CODES[i], box);
+        }
+        return grid;
     }
 
-    private void refreshCrypto(boolean running) {
-        boolean mine = Engine.taskKind == 1;
-        enable(cStart, !running);
-        enable(cStop, running && mine && !Engine.stopping);
-        for (View box : new View[] {cSeed, cTarget, cMin, cMax, cMore, cWords, cPool, cPerList, cFromFollowing, cFromAll, cFromVerified,
-            cBadgeAny, cBadgeVerified, cBadgeBlue, cBadgeGold}) {
+    private void restoreKeyword(KeywordTab t) {
+        String k = t.key;
+        t.seed.setText(prefs.getString(k + "seed", ""));
+        int from = prefs.getInt(k + "source", 1);
+        (from == 2 ? t.fromAll : from == 0 ? t.fromVerified : t.fromFollowing).setChecked(true);
+        t.target.setText(String.valueOf(prefs.getInt(k + "target", 100)));
+        t.min.setText(String.valueOf(prefs.getLong(k + "min", 0)));
+        t.max.setText(String.valueOf(prefs.getLong(k + "max", t.defaultMax)));
+        t.more.setChecked(prefs.getBoolean(k + "more", false));
+        int badge = prefs.getInt(k + "badge", 1);
+        (badge == 0 ? t.badgeAny : badge == 2 ? t.badgeBlue : badge == 3 ? t.badgeGold : t.badgeVerified).setChecked(true);
+        t.words.setText(prefs.getString(k + "words", t.defaultWords));
+        t.pool.setText(String.valueOf(prefs.getInt(k + "pool", 50)));
+        t.perList.setText(String.valueOf(prefs.getInt(k + "perList", 2000)));
+        Set<String> chosen = new LinkedHashSet<>(Arrays.asList(
+            prefs.getString(k + "countries", TextUtils.join(",", Text.DEFAULT_CODES)).split(",")));
+        for (Map.Entry<String, CheckBox> box : t.countries.entrySet()) {
+            box.getValue().setChecked(chosen.contains(box.getKey()));
+        }
+    }
+
+    private void refreshKeyword(KeywordTab t, boolean running, String log) {
+        boolean mine = Engine.taskKind == t.kind;
+        enable(t.start, !running);
+        enable(t.stop, running && mine && !Engine.stopping);
+        for (View box : new View[] {t.seed, t.target, t.min, t.max, t.more, t.words, t.pool, t.perList, t.fromFollowing,
+            t.fromAll, t.fromVerified, t.badgeAny, t.badgeVerified, t.badgeBlue, t.badgeGold}) {
             box.setEnabled(!running);
         }
-        cProgress.setText(Engine.progress(cryptoStore, mine, prefs.getInt("c_pool", 50)));
-        int count = cryptoStore.resultCount();
-        cResults.setText("محفوظ: " + count + " حساب crypto");
-        enable(cSave, count > 0);
-        enable(cShare, count > 0);
-        enable(cCopy, count > 0);
-        enable(cLinks, count > 0);
-        enable(cEdit, !running);
-        enable(cClear, count > 0 && !running);
-        enable(cReset, !running);
-        String log = Engine.logText(150, true);
-        cLog.setText(log.isEmpty() ? "لا شيء بعد." : log);
+        for (CheckBox box : t.countries.values()) {
+            box.setEnabled(!running);
+        }
+        t.progress.setText(Engine.progress(t.store, mine, prefs.getInt(t.key + "pool", 50)));
+        int count = t.store.resultCount();
+        t.results.setText("محفوظ: " + count + " حساب " + t.one);
+        enable(t.save, count > 0);
+        enable(t.share, count > 0);
+        enable(t.copy, count > 0);
+        enable(t.links, count > 0);
+        enable(t.edit, !running);
+        enable(t.clear, count > 0 && !running);
+        enable(t.reset, !running);
+        enable(t.editList, !running);
+        enable(t.saveList, t.store.queueSize() > 0);
+        int everyone = t.store.collectedCount();
+        t.collectedText.setText("كل اليوزرات المجموعة من القوائم (بلا تكرار): " + everyone);
+        enable(t.collected, everyone > 0);
+        t.log.setText(log.isEmpty() ? "لا شيء بعد." : log);
     }
 
     /** The number in the box, or -1 (and the box shows why) when it is not one from min to max. */
@@ -1265,7 +1349,7 @@ public final class MainActivity extends Activity {
         return value;
     }
 
-    private void startCrypto() {
+    private void startKeyword(KeywordTab t) {
         if (Engine.running) {
             return;
         }
@@ -1273,40 +1357,63 @@ public final class MainActivity extends Activity {
             toast("سجّل الدخول أولًا");
             return;
         }
-        String seed = Text.cleanHandle(cSeed.getText().toString());
+        String seed = Text.cleanHandle(t.seed.getText().toString());
         if (seed == null) {
-            cSeed.setError("اكتب يوزر صحيح، مثل: binance");
-            cSeed.requestFocus();
+            t.seed.setError("اكتب يوزر صحيح");
+            t.seed.requestFocus();
             return;
         }
-        long count = number(cTarget, 1, 100_000);
-        long min = count < 0 ? -1 : number(cMin, 0, 1_000_000_000L);
-        long max = min < 0 ? -1 : number(cMax, 0, 1_000_000_000L);
-        long listSize = max < 0 ? -1 : number(cPool, 1, Store.QUEUE_MAX);
-        long perList = listSize < 0 ? -1 : number(cPerList, 1, 20_000);
+        long count = number(t.target, 1, 100_000);
+        long min = count < 0 ? -1 : number(t.min, 0, 1_000_000_000L);
+        long max = min < 0 ? -1 : number(t.max, 0, 1_000_000_000L);
+        long listSize = max < 0 ? -1 : number(t.pool, 1, Store.QUEUE_MAX);
+        long perList = listSize < 0 ? -1 : number(t.perList, 1, 20_000);
         if (perList < 0) {
             return;
         }
         if (max > 0 && min > max) {
-            cMax.setError("الحد الأعلى أقل من الأدنى");
-            cMax.requestFocus();
+            t.max.setError("الحد الأعلى أقل من الأدنى");
+            t.max.requestFocus();
             return;
         }
-        List<String> words = Text.wordsIn(cWords.getText().toString());
-        if (words.isEmpty()) {
+        List<String> words = Text.wordsIn(t.words.getText().toString());
+        Engine.KeywordJob job = new Engine.KeywordJob();
+        job.words = Text.wordPatterns(words);
+        if (job.words.isEmpty()) {
             toast("اكتب كلمة واحدة على الأقل");
             return;
         }
-        int from = cFromFollowing.isChecked() ? 1 : cFromAll.isChecked() ? 2 : 0;
-        int badges = cBadgeAny.isChecked() ? 0 : cBadgeBlue.isChecked() ? 2 : cBadgeGold.isChecked() ? 3 : 1;
-        cSeed.setText(seed);
-        prefs.edit().putString("c_seed", seed).putInt("c_source", from).putInt("c_target", (int) count)
-            .putLong("c_min", min).putLong("c_max", max).putBoolean("c_more", cMore.isChecked())
-            .putString("c_words", cWords.getText().toString()).putInt("c_pool", (int) listSize)
-            .putInt("c_perList", (int) perList).putInt("c_badge", badges).apply();
+        Set<String> countries = new LinkedHashSet<>();
+        for (Map.Entry<String, CheckBox> box : t.countries.entrySet()) {
+            if (box.getValue().isChecked()) {
+                countries.add(box.getKey());
+            }
+        }
+        if (t.placed && countries.isEmpty()) {
+            toast("اختر دولة واحدة على الأقل");
+            return;
+        }
+        int from = t.fromFollowing.isChecked() ? 1 : t.fromAll.isChecked() ? 2 : 0;
+        int badges = t.badgeAny.isChecked() ? 0 : t.badgeBlue.isChecked() ? 2 : t.badgeGold.isChecked() ? 3 : 1;
+        t.seed.setText(seed);
+        String k = t.key;
+        SharedPreferences.Editor saved = prefs.edit().putString(k + "seed", seed).putInt(k + "source", from)
+            .putInt(k + "target", (int) count).putLong(k + "min", min).putLong(k + "max", max)
+            .putBoolean(k + "more", t.more.isChecked()).putString(k + "words", t.words.getText().toString())
+            .putInt(k + "pool", (int) listSize).putInt(k + "perList", (int) perList).putInt(k + "badge", badges);
+        if (t.placed) {
+            saved.putString(k + "countries", TextUtils.join(",", countries));
+        }
+        saved.apply();
         hideKeyboard();
-        if (Engine.startCrypto(this, cryptoStore, seed, (int) count, (int) listSize, from, (int) perList, words, min, max,
-            cMore.isChecked(), badges)) {
+        job.kind = t.kind;
+        job.title = t.one;
+        job.min = min;
+        job.max = max;
+        job.followersMore = t.more.isChecked();
+        job.badge = badges;
+        job.countries = countries;
+        if (Engine.startKeyword(this, t.store, seed, (int) count, (int) listSize, from, (int) perList, job)) {
             if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFICATIONS);
@@ -1431,7 +1538,8 @@ public final class MainActivity extends Activity {
         b.setMinimumHeight(0);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setPadding(dp(10), 0, dp(10), 0);
+        b.setSingleLine(true);
+        b.setPadding(dp(4), 0, dp(4), 0);
         return b;
     }
 

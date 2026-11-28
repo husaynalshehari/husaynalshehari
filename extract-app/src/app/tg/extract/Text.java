@@ -172,6 +172,14 @@ final class Text {
         + "memecoin*\nsolana*\nbinance*\nairdrop*\ntrading\ntrader*\ntoken*\nhodl*\nsatoshi*\nكريبتو\nعملات رقمية\n"
         + "العملات الرقمية\nعملة رقمية\nبيتكوين\nبتكوين\nايثيريوم\nإيثريوم\nبلوكتشين\nتداول\nميم كوين";
 
+    /** The words looked for in business people's accounts (executives, founders, investors...). */
+    static final String BUSINESS_WORDS = "ceo*\nfounder*\nco-founder*\ncofounder*\nchairman*\nchairwoman\npresident\n"
+        + "managing director\nexecutive*\nentrepreneur*\nbusinessman\nbusinesswoman\nbusiness owner\ninvestor*\n"
+        + "board member\ncoo\ncfo\ncto\ncmo\ngeneral manager\nvice president\nرجل أعمال\nرجال أعمال\nسيدة أعمال\n"
+        + "سيدات أعمال\nرائد أعمال\nرائدة أعمال\nرواد أعمال\nالرئيس التنفيذي\nرئيس تنفيذي\nالرئيسة التنفيذية\n"
+        + "المدير التنفيذي\nمدير تنفيذي\nمديرة تنفيذية\nالمدير العام\nمدير عام\nرئيس مجلس الإدارة\nعضو مجلس إدارة\n"
+        + "عضو مجلس الإدارة\nالمؤسس\nشريك مؤسس\nمؤسس شركة\nمستثمر\nصاحب شركة";
+
     /** The words of the user's list: separated by new lines or commas, once each. */
     static List<String> wordsIn(String text) {
         List<String> words = new ArrayList<>();

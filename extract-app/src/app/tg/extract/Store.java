@@ -34,7 +34,10 @@ final class Store {
     private static final String[] CRYPTO_HEADER = {
         "اليوزر", "الاسم", "النبذة", "المتابعون", "يتابع", "رابط الحساب", "صورة الحساب", "وُجد عبر", "وقت الاستخراج"};
     private static Store instance;
+    private static final String[] BUSINESS_HEADER = {
+        "اليوزر", "الاسم", "النبذة", "المتابعون", "يتابع", "رابط الحساب", "صورة الحساب", "وُجد عبر", "وقت الاستخراج", "الدولة"};
     private static Store cryptoInstance;
+    private static Store businessInstance;
 
     private final String prefix;
     private final String[] header;
@@ -62,6 +65,14 @@ final class Store {
             cryptoInstance = new Store(context.getApplicationContext(), "crypto_", CRYPTO_HEADER);
         }
         return cryptoInstance;
+    }
+
+    /** The business people task's own files (exec_...). */
+    static synchronized Store business(Context context) {
+        if (businessInstance == null) {
+            businessInstance = new Store(context.getApplicationContext(), "exec_", BUSINESS_HEADER);
+        }
+        return businessInstance;
     }
 
     private Store(Context app, String prefix, String[] header) {
@@ -230,10 +241,16 @@ final class Store {
         appendRow(username, username, name, bio, location, country, "https://x.com/" + username, image, foundVia, now());
     }
 
+    /** A keyword task's account (crypto, business people); country is null when it was not read. */
     synchronized void addCryptoResult(String username, String name, String bio, long followers, long following,
-                                      String image, String foundVia) {
-        appendRow(username, username, name, bio, String.valueOf(followers), String.valueOf(following),
-            "https://x.com/" + username, image, foundVia, now());
+                                      String image, String foundVia, String country) {
+        if (country == null) {
+            appendRow(username, username, name, bio, String.valueOf(followers), String.valueOf(following),
+                "https://x.com/" + username, image, foundVia, now());
+        } else {
+            appendRow(username, username, name, bio, String.valueOf(followers), String.valueOf(following),
+                "https://x.com/" + username, image, foundVia, now(), country);
+        }
     }
 
     private static String now() {
