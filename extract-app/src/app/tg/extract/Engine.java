@@ -91,8 +91,8 @@ final class Engine {
     }
 
     private static KeywordJob job = new KeywordJob();
-    /** The most accounts one direct request asks for: 200 (from 100), lowered to 100 then 20 if X refuses as many. */
-    private static int pageCap = 200;
+    /** The accounts one direct request asks for: 100 (X's most), 20 if X refuses as many. */
+    private static int pageCap = 100;
     /** The direct way's failures in a row (after 3 the task keeps to the page and its scrolling). */
     private static int directFails;
     /** The direct «About» check's failures in a row (after 3 the task keeps to the «About» page). */
@@ -888,7 +888,7 @@ final class Engine {
 
     private static void resetTask() {
         directFails = 0;
-        pageCap = 200;
+        pageCap = 100;
         aboutFails = 0;
         aboutWorks = false;
         noneState = 0;
@@ -1009,11 +1009,11 @@ final class Engine {
         int requests = 0;
         for (int page = 0; page < maxPerList / 20 + 10 && all.size() < maxPerList; page++) {  // safety limit
             checkStop();
-            int size = pageCap >= 200 ? java.util.concurrent.ThreadLocalRandom.current().nextInt(100, 201) : pageCap;
+            int size = pageCap;
             JSONObject pageResult = fetchPage(userId, cursor, size);
             requests++;
             while (size > 20 && pageResult != null && failed(pageResult)) {   // (X answered: not just slow)
-                size = size > 100 ? 100 : 20;                   // (X did not take that many at once: fewer, from now on)
+                size = 20;                                      // (X did not take that many at once: fewer, from now on)
                 pageCap = size;
                 log("      ↩️ X لم يقبل هذا العدد في الطلب الواحد - يُجرّب " + size + " في الطلب");
                 pageResult = fetchPage(userId, cursor, size);
