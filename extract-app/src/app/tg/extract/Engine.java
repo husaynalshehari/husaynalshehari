@@ -91,6 +91,8 @@ final class Engine {
     }
 
     private static KeywordJob job = new KeywordJob();
+    /** The most accounts one direct request asks for: 200 (from 100), lowered to 100 then 20 if X refuses as many. */
+    private static int pageCap = 200;
     /** The direct way's failures in a row (after 3 the task keeps to the page and its scrolling). */
     private static int directFails;
     /** The direct «About» check's failures in a row (after 3 the task keeps to the «About» page). */
@@ -886,6 +888,7 @@ final class Engine {
 
     private static void resetTask() {
         directFails = 0;
+        pageCap = 200;
         aboutFails = 0;
         aboutWorks = false;
         noneState = 0;
@@ -1003,10 +1006,20 @@ final class Engine {
         }
         Map<String, Cell> all = new LinkedHashMap<>();
         String cursor = null;
+        int requests = 0;
         for (int page = 0; page < maxPerList / 20 + 10 && all.size() < maxPerList; page++) {  // safety limit
             checkStop();
-            JSONObject pageResult = source == 1 ? fetchListPage("Following", userId, cursor) : source == 2 ? fetchListPage("Followers", userId, cursor) : fetchVerifiedPage(userId, cursor);
-            if (pageResult == null || (pageResult.has("error") && !pageResult.isNull("error"))) {
+            int size = pageCap >= 200 ? java.util.concurrent.ThreadLocalRandom.current().nextInt(100, 201) : pageCap;
+            JSONObject pageResult = fetchPage(userId, cursor, size);
+            requests++;
+            while (size > 20 && pageResult != null && failed(pageResult)) {   // (X answered: not just slow)
+                size = size > 100 ? 100 : 20;                   // (X did not take that many at once: fewer, from now on)
+                pageCap = size;
+                log("      ↩️ X لم يقبل هذا العدد في الطلب الواحد - يُجرّب " + size + " في الطلب");
+                pageResult = fetchPage(userId, cursor, size);
+                requests++;
+            }
+            if (failed(pageResult)) {
                 String why = pageResult == null ? "لا رد" : pageResult.optString("error");
                 if (all.isEmpty()) {
                     log("      ⚠️ فشل الجلب المباشر (" + why + ") - العودة للطريقة التقليدية");
@@ -1049,8 +1062,19 @@ final class Engine {
             log("      ⚠️ لم يُقرأ أحد بالطريقة المباشرة - العودة للطريقة التقليدية");
             return null;
         }
+        log("      ⚡ جُلب " + all.size() + " حساب في " + requests + " طلب");
         List<Cell> cells = new ArrayList<>(all.values());
         return cells.size() > maxPerList ? new ArrayList<>(cells.subList(0, maxPerList)) : cells;
+    }
+
+    /** One page of the list being read (source), asking X for count accounts. */
+    private static JSONObject fetchPage(String userId, String cursor, int count) {
+        return source == 1 ? fetchListPage("Following", userId, cursor, count)
+            : source == 2 ? fetchListPage("Followers", userId, cursor, count) : fetchVerifiedPage(userId, cursor, count);
+    }
+
+    private static boolean failed(JSONObject page) {
+        return page == null || (page.has("error") && !page.isNull("error"));
     }
 
     private static String fetchUserId(String screenName) {
@@ -1079,7 +1103,7 @@ final class Engine {
 
 
     /** One page of an account's list (X's «Following» or «Followers» query), asked again when X names what it misses. */
-    private static JSONObject fetchListPage(String op, String userId, String cursor) {
+    private static JSONObject fetchListPage(String op, String userId, String cursor, int count) {
         JSONObject state = ops.get(op);
         if (state == null) {
             try {
@@ -1112,6 +1136,7 @@ final class Engine {
                 .replace("%OP%", op)
                 .replace("%FEATURES%", features != null ? features.toString() : "{}")
                 .replace("%USER_ID%", userId)
+                .replace("%COUNT%", String.valueOf(count))
                 .replace("%CURSOR%", cursor == null ? "null" : cursor);
             evaluate(script, 3_000);
             result = pollJson(Scripts.POLL_GQL_RESULT, 30);
@@ -1246,10 +1271,11 @@ final class Engine {
         return null;
     }
 
-    private static JSONObject fetchVerifiedPage(String userId, String cursor) {
+    private static JSONObject fetchVerifiedPage(String userId, String cursor, int count) {
         String cur = (cursor == null) ? "null" : cursor.replace("'", "\'");
         String script = Scripts.START_FETCH_VERIFIED
             .replace("%USER_ID%", userId)
+            .replace("%COUNT%", String.valueOf(count))
             .replace("%CURSOR%", cur);
         evaluate(script, 3_000);
         for (int i = 0; i < 30; i++) {  // poll up to ~15s
