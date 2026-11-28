@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * What the extraction keeps on the phone, and nowhere else: the waiting list, the accounts already checked, the
@@ -141,6 +142,37 @@ final class Store {
             }
         }
         queue.add(name);
+        saveQueue();
+        return true;
+    }
+
+    /**
+     * An account into the search list ahead of the ones there only to fill it (fillers, in lower case): when the list
+     * has its size, the last of them makes room. False when it is there already or no room could be made.
+     */
+    synchronized boolean addAhead(String name, int max, Set<String> fillers) {
+        int first = -1;
+        for (int i = 0; i < queue.size(); i++) {
+            String waiting = queue.get(i);
+            if (waiting.equalsIgnoreCase(name)) {
+                return false;
+            }
+            if (first < 0 && fillers.contains(waiting.toLowerCase(Locale.ROOT))) {
+                first = i;
+            }
+        }
+        if (queue.size() >= Math.min(max, QUEUE_MAX)) {
+            if (first < 0) {
+                return false;
+            }
+            for (int i = queue.size() - 1; i >= first; i--) {
+                if (fillers.remove(queue.get(i).toLowerCase(Locale.ROOT))) {
+                    queue.remove(i);
+                    break;
+                }
+            }
+        }
+        queue.add(first < 0 ? queue.size() : first, name);
         saveQueue();
         return true;
     }

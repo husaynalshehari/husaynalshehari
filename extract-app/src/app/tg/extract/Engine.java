@@ -204,10 +204,73 @@ final class Engine {
         return names.toString();
     }
 
+    /** What the location check of a keyword task's account told. */
+    private static final class Place {
+        String location;                                        // (null: it could not be told; "": none shown)
+        String country;                                         // (the chosen country it names, or null)
+        boolean crashed;                                        // (the browser was restarted: on to the next list)
+        String end;                                             // (the task ends so)
+    }
+
+    /** The keyword task's accounts in a row whose location could not be told. */
+    private static int placeMisses;
+
+    /** A keyword task's account's country, with the gold task's care (a pause, the session's check, the stop). */
+    private static Place placeOf(String user, Set<String> countries) {
+        Place place = new Place();
+        status("يفحص موقع @" + user);
+        int before = Web.generation;
+        String location = locationOf(user, false);
+        if (Web.generation != before) {
+            log("🔄 المتصفح انهار أثناء فحص الموقع - إعادة تشغيله...");
+            log("✅ تم إعادة تشغيل المتصفح");
+            placeMisses = 0;
+            place.crashed = true;
+            return place;
+        }
+        if (location != null) {
+            placeMisses = 0;
+            place.location = location;
+            place.country = location.isEmpty() ? null : Text.countryOf(location, countries);
+            return place;
+        }
+        placeMisses++;
+        log("      ❌ @" + user + " - تعذّر قراءة الموقع (متتالي: " + placeMisses + ")");
+        if (placeMisses >= NO_LOCATION_STOP) {
+            log("🔴 إيقاف - " + placeMisses + " بدون موقع متتالية");
+            place.end = "🔴 توقفت المهمة: " + placeMisses + " حسابات متتالية تعذّرت قراءة موقعها - " + done + "/" + target;
+            return place;
+        }
+        if (placeMisses >= NO_LOCATION_CHECK) {
+            log("⚠️ " + placeMisses + " بدون موقع - التحقق من الجلسة...");
+            int session = checkSession();
+            if (session == FAILED) {
+                log("🔄 إعادة تشغيل المتصفح...");
+                freshBrowser();
+                placeMisses = 0;
+                place.crashed = true;
+                return place;
+            }
+            if (session == SIGNED_OUT || session == LOCKED) {
+                place.end = session == LOCKED ? LOCKED_END : SIGNED_OUT_END;
+                return place;
+            }
+            log("✅ الجلسة صالحة - متابعة");
+            placeMisses = 0;
+        } else if (placeMisses == NO_LOCATION_PAUSE) {
+            log("⏸️ توقف دقيقة (" + NO_LOCATION_PAUSE + " بدون موقع)...");
+            pause(60_000);
+            log("▶️ استئناف...");
+        }
+        sleep(2_000);
+        return place;
+    }
+
     /**
      * A keyword task: from the list of each account in the search list, the accounts that name the words in their
      * username, name or bio, with the badge and followers asked; their country is read last (the slowest step), and
-     * only when countries were chosen. Accounts that match widen the search.
+     * only when countries were chosen. Accounts that match widen the search. With countries, the matching ones go
+     * first in the search list, and while it is short of its size any account of those countries fills it.
      */
     private static String extractKeyword(Store store, String seed, int count, int listSize) {
         boolean placed = !job.countries.isEmpty();
@@ -217,11 +280,17 @@ final class Engine {
         log("📏 المتابعون من " + job.min + " إلى " + (job.max > 0 ? String.valueOf(job.max) : "بلا حد")
             + (job.followersMore ? " | ومتابعوه أكثر ممن يتابعهم" : ""));
         log("🔖 التوثيق: " + badgeRule() + (placed ? " | الدول: " + countriesText(job.countries) : ""));
+        if (placed) {
+            log("🔎 قائمة البحث: حسابات " + job.title + " المطابقة أولًا، وإن نقصت تُملأ بأي حساب من الدول المختارة");
+        }
         if (!Web.onMain(Web::loggedIn, 5_000, false)) {
             return "🔴 لم تسجّل الدخول - اضغط «تسجيل الدخول» أولًا";
         }
         store.prepare(seed);
         resetTask();
+        placeMisses = 0;
+        Set<String> fillers = new HashSet<>();                  // (in the search list only to fill it, lower case)
+        Boolean listFull = null;
         int checkedNow = 0;
         int duplicates = 0;
         int cached = 0;
@@ -230,19 +299,20 @@ final class Engine {
         int outside = 0;
         int elsewhere = 0;
         int unknown = 0;
-        int noLocation = 0;
+        int filled = 0;
         while (done < count) {
             checkStop();
             String current = store.poll();
             if (current == null) {
                 break;
             }
+            fillers.remove(current.toLowerCase(Locale.ROOT));
             ListRead read = readList(store, current);
             if (read.end != null) {
                 return read.end;
             }
             if (read.crashed) {
-                noLocation = 0;
+                placeMisses = 0;
             }
             if (read.cells == null) {
                 continue;
@@ -265,101 +335,109 @@ final class Engine {
                     cached++;
                     continue;
                 }
+                boolean filling = placed && store.queueSize() < listSize;
+                if (placed && (listFull == null || listFull == filling)) {
+                    listFull = !filling;
+                    log(filling
+                        ? "      🔎 قائمة البحث " + store.queueSize() + "/" + listSize + " - يُفحص موقع كل الحسابات حتى تكتمل"
+                        : "      📋 قائمة البحث مكتملة (" + store.queueSize() + "/" + listSize + ") - يُفحص موقع حسابات "
+                            + job.title + " المطابقة فقط");
+                }
                 boolean badgeOk = badgeWanted(user.badge);
                 boolean needData = user.fromPage || user.followers < 0;
+                boolean kept = true;
                 if (!badgeOk && needData) {
                     notVerified++;                              // (nothing asked from X for one that cannot be kept)
-                    continue;
-                }
-                if (needData) {                                 // (no bio nor counts in hand: the account's data)
-                    status("يقرأ بيانات @" + user.username);
-                    JSONObject data = userData(user.username);
-                    sleep(1_000);
-                    if (data == null || data.optLong("followers", -1) < 0) {
-                        unknown++;                              // (not counted as checked: tried again later)
+                    if (!filling) {
                         continue;
                     }
-                    user.bio = data.optString("bio", "");
-                    if (user.name == null || user.name.isEmpty()) {
-                        user.name = data.optString("name", user.username);
+                    kept = false;
+                } else {
+                    if (needData) {                             // (no bio nor counts in hand: the account's data)
+                        status("يقرأ بيانات @" + user.username);
+                        JSONObject data = userData(user.username);
+                        sleep(1_000);
+                        if (data == null || data.optLong("followers", -1) < 0) {
+                            unknown++;                          // (not counted as checked: tried again later)
+                            continue;
+                        }
+                        user.bio = data.optString("bio", "");
+                        if (user.name == null || user.name.isEmpty()) {
+                            user.name = data.optString("name", user.username);
+                        }
+                        user.followers = data.optLong("followers", -1);
+                        user.following = data.optLong("following", -1);
                     }
-                    user.followers = data.optLong("followers", -1);
-                    user.following = data.optLong("following", -1);
+                    if (!Text.mentions(user.username + " " + user.name + " " + user.bio, job.words)) {
+                        notMatching++;
+                        kept = false;
+                    } else {
+                        if (!placed && store.addToQueue(user.username, listSize)) {
+                            log("      ➕ @" + user.username + " - أُضيف لقائمة البحث (" + store.queueSize() + "/" + listSize + ")");
+                        }
+                        if (!badgeOk) {
+                            notVerified++;                      // (it may widen the search, but it is not kept)
+                            kept = false;
+                        } else if (user.followers < job.min || (job.max > 0 && user.followers > job.max)
+                            || (job.followersMore && user.followers <= user.following)) {
+                            outside++;
+                            kept = false;
+                            log("      ⏭️ @" + user.username + " - " + job.title + " | متابعوه " + user.followers + " | يتابع "
+                                + user.following + " (خارج الشروط)");
+                        }
+                    }
                 }
                 checkedNow++;
-                if (!Text.mentions(user.username + " " + user.name + " " + user.bio, job.words)) {
+                if (!kept) {
+                    if (!filling) {
+                        store.addChecked(user.username);
+                        continue;
+                    }
+                    // The search list is short: an account of the chosen countries fills it, whatever it is.
+                    Place place = placeOf(user.username, job.countries);
+                    if (place.end != null) {
+                        return place.end;
+                    }
+                    if (place.crashed) {
+                        break;
+                    }
+                    if (place.location == null) {
+                        continue;                               // (not counted as checked: read again later)
+                    }
                     store.addChecked(user.username);
-                    notMatching++;
-                    continue;
-                }
-                if (!placed && store.addToQueue(user.username, listSize)) {
-                    log("      ➕ @" + user.username + " - أُضيف لقائمة البحث (" + store.queueSize() + "/" + listSize + ")");
-                }
-                if (!badgeOk) {
-                    store.addChecked(user.username);
-                    notVerified++;                              // (it may widen the search, but it is not kept)
-                    continue;
-                }
-                boolean within = user.followers >= job.min && (job.max <= 0 || user.followers <= job.max)
-                    && (!job.followersMore || user.followers > user.following);
-                if (!within) {
-                    store.addChecked(user.username);
-                    outside++;
-                    log("      ⏭️ @" + user.username + " - " + job.title + " | متابعوه " + user.followers + " | يتابع "
-                        + user.following + " (خارج الشروط)");
+                    if (place.country != null && store.addToQueue(user.username, listSize)) {
+                        fillers.add(user.username.toLowerCase(Locale.ROOT));
+                        filled++;
+                        log("      ➕ @" + user.username + " - من " + Text.nameOf(place.country) + "، أُضيف لملء قائمة البحث ("
+                            + store.queueSize() + "/" + listSize + ")");
+                    }
+                    sleep(2_000);
                     continue;
                 }
                 String countryName = null;
                 if (placed) {
-                    status("يفحص موقع @" + user.username);
-                    int before = Web.generation;
-                    String location = locationOf(user.username, false);
-                    if (Web.generation != before) {
-                        log("🔄 المتصفح انهار أثناء فحص الموقع - إعادة تشغيله...");
-                        log("✅ تم إعادة تشغيل المتصفح");
-                        noLocation = 0;
+                    Place place = placeOf(user.username, job.countries);
+                    if (place.end != null) {
+                        return place.end;
+                    }
+                    if (place.crashed) {
                         break;
                     }
-                    if (location == null) {
-                        noLocation++;
-                        log("      ❌ @" + user.username + " - تعذّر قراءة الموقع (متتالي: " + noLocation + ")");
-                        if (noLocation >= NO_LOCATION_STOP) {
-                            log("🔴 إيقاف - " + noLocation + " بدون موقع متتالية");
-                            return "🔴 توقفت المهمة: " + noLocation + " حسابات متتالية تعذّرت قراءة موقعها - " + done + "/" + count;
-                        } else if (noLocation >= NO_LOCATION_CHECK) {
-                            log("⚠️ " + noLocation + " بدون موقع - التحقق من الجلسة...");
-                            int session = checkSession();
-                            if (session == FAILED) {
-                                log("🔄 إعادة تشغيل المتصفح...");
-                                freshBrowser();
-                                noLocation = 0;
-                                break;
-                            }
-                            if (session == SIGNED_OUT || session == LOCKED) {
-                                return session == LOCKED ? LOCKED_END : SIGNED_OUT_END;
-                            }
-                            log("✅ الجلسة صالحة - متابعة");
-                            noLocation = 0;
-                        } else if (noLocation == NO_LOCATION_PAUSE) {
-                            log("⏸️ توقف دقيقة (" + NO_LOCATION_PAUSE + " بدون موقع)...");
-                            pause(60_000);
-                            log("▶️ استئناف...");
-                        }
-                        sleep(2_000);
+                    if (place.location == null) {
                         continue;                               // (not counted as checked: read again later)
                     }
-                    noLocation = 0;
                     store.addChecked(user.username);
-                    String country = location.isEmpty() ? null : Text.countryOf(location, job.countries);
-                    if (country == null) {
+                    if (place.country == null) {
                         elsewhere++;
-                        log("      ❌ @" + user.username + " - " + (location.isEmpty() ? "لا يوجد موقع مذكور" : location));
+                        log("      ❌ @" + user.username + " - " + job.title + "، "
+                            + (place.location.isEmpty() ? "لا يوجد موقع مذكور" : place.location));
                         sleep(2_000);
                         continue;
                     }
-                    countryName = Text.nameOf(country);
-                    if (store.addToQueue(user.username, listSize)) {
-                        log("      ➕ @" + user.username + " - أُضيف لقائمة البحث (" + store.queueSize() + "/" + listSize + ")");
+                    countryName = Text.nameOf(place.country);
+                    if (store.addAhead(user.username, listSize, fillers)) {
+                        log("      ➕ @" + user.username + " - أُضيف لقائمة البحث قبل حسابات الملء (" + store.queueSize() + "/"
+                            + listSize + ")");
                     }
                 } else {
                     store.addChecked(user.username);
@@ -383,8 +461,8 @@ final class Engine {
             }
             log("   📊 قائمة البحث: " + store.queueSize() + "/" + listSize + " | مكرر: " + duplicates + " | لا يطابق: "
                 + notMatching + " | غير موثّق: " + notVerified + " | خارج الشروط: " + outside
-                + (placed ? " | خارج الدول: " + elsewhere : "") + " | تعذّرت بياناته: " + unknown + " | مفحوص: "
-                + store.checkedCount() + " | مؤقت: " + cached);
+                + (placed ? " | خارج الدول: " + elsewhere + " | ملء القائمة: " + filled : "") + " | تعذّرت بياناته: " + unknown
+                + " | مفحوص: " + store.checkedCount() + " | مؤقت: " + cached);
             sleep(SCROLL_DELAY);
         }
         if (done >= count) {
