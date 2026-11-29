@@ -49,7 +49,7 @@ final class Store {
     private final HashSet<String> checked = new HashSet<>();
     private final HashSet<String> extracted = new HashSet<>();
     /** The verified accounts read from the lists, once each: username, name and bio (older files are left as they were). */
-    private static final String COLLECTED = "verified_accounts.csv";
+    private static final String COLLECTED = "verified_accounts_v2.csv";   // (v1: bios lost to X's new fields)
     private static final String[] COLLECTED_HEADER = {"اليوزر", "الاسم", "النبذة"};
     /** The usernames in COLLECTED (lower case). */
     private final HashSet<String> collected = new HashSet<>();

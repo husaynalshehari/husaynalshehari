@@ -93,6 +93,8 @@ final class Engine {
     private static KeywordJob job = new KeywordJob();
     /** The accounts one direct request asks for: 100 (X's most), 20 if X refuses as many. */
     private static int pageCap = 100;
+    /** The log said once in the task that X sent the lists without bios. */
+    private static boolean bioWarned;
     /** The pages X gave with 20 after refusing 100 (twice: 20 for the rest of the task). */
     private static int smallOnly;
     /** The lists read on the page since the direct way failed 3 times (it is tried again every 5). */
@@ -1218,6 +1220,7 @@ final class Engine {
         aheadWanted = null;
         placeFromAhead = false;
         pageLists = 0;
+        bioWarned = false;
         aboutFails = 0;
         aboutWorks = false;
         noneState = 0;
@@ -1346,6 +1349,7 @@ final class Engine {
         Map<String, Cell> all = new LinkedHashMap<>();
         String cursor = null;
         int requests = 0;
+        String fields = "";
         for (int page = 0; page < maxPerList / 20 + 10 && all.size() < maxPerList; page++) {  // safety limit
             checkStop();
             int size = pageCap;
@@ -1376,6 +1380,9 @@ final class Engine {
                 break;
             }
             int before = all.size();
+            if (fields.isEmpty()) {
+                fields = pageResult.optString("fields", "");
+            }
             JSONArray users = pageResult.optJSONArray("users");
             if (users != null) {
                 for (int i = 0; i < users.length(); i++) {
@@ -1418,6 +1425,16 @@ final class Engine {
             return null;
         }
         log("      ⚡ جُلب " + all.size() + " حساب في " + requests + " طلب");
+        int bios = 0;
+        for (Cell cell : all.values()) {
+            if (cell.bio != null && !cell.bio.trim().isEmpty()) {
+                bios++;
+            }
+        }
+        if (all.size() >= 20 && bios == 0 && !bioWarned) {
+            bioWarned = true;                                   // (what X's objects hold, to find where the bio went)
+            log("      ⚠️ X أرسل القائمة بدون البايو - حقول X: " + fields);
+        }
         List<Cell> cells = new ArrayList<>(all.values());
         return cells.size() > maxPerList ? new ArrayList<>(cells.subList(0, maxPerList)) : cells;
     }
