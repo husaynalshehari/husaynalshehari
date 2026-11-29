@@ -47,10 +47,10 @@ final class Store {
     private final ArrayList<String> queue = new ArrayList<>();
     private final HashSet<String> checked = new HashSet<>();
     private final HashSet<String> extracted = new HashSet<>();
-    /** The verified accounts' usernames read from the lists, once (lower case), as in their file (the older
-     *  collected.txt, with every account, is left as it was). */
-    private static final String COLLECTED = "verified_collected.txt";
-    /** Every verified username read from the lists, once (lower case), as in COLLECTED. */
+    /** The verified accounts read from the lists, once each: username, name and bio (older files are left as they were). */
+    private static final String COLLECTED = "verified_accounts.csv";
+    private static final String[] COLLECTED_HEADER = {"اليوزر", "الاسم", "النبذة"};
+    /** The usernames in COLLECTED (lower case). */
     private final HashSet<String> collected = new HashSet<>();
     /** Gold accounts whose country was read for sure (gold_checked.txt): only these are not read again. */
     private final HashSet<String> goldChecked = new HashSet<>();
@@ -94,8 +94,11 @@ final class Store {
         for (String name : readLines(file("extracted.txt"))) {
             extracted.add(name.toLowerCase(Locale.ROOT));
         }
-        for (String name : readLines(file(COLLECTED))) {
-            collected.add(name.toLowerCase(Locale.ROOT));
+        for (String line : readLines(file(COLLECTED))) {
+            String name = usernameIn(line);
+            if (name != null) {
+                collected.add(name.toLowerCase(Locale.ROOT));
+            }
         }
         for (String name : readLines(file("gold_checked.txt"))) {
             goldChecked.add(name.toLowerCase(Locale.ROOT));
@@ -240,18 +243,23 @@ final class Store {
 
     // ---------------------------------------------------------------- every username read
 
-    /** Adds the usernames not yet in the file (never twice, whatever the case). How many were new. */
-    synchronized int addCollected(List<String> names) {
+    /** Adds the accounts ({username, name, bio}) not yet in the file, never twice whatever the case. How many were new. */
+    synchronized int addCollected(List<String[]> accounts) {
         StringBuilder fresh = new StringBuilder();
         int added = 0;
-        for (String name : names) {
+        for (String[] account : accounts) {
+            String name = account[0];
             if (name != null && !name.isEmpty() && collected.add(name.toLowerCase(Locale.ROOT))) {
-                fresh.append(name).append('\n');
+                fresh.append(Text.csvRow(account));
                 added++;
             }
         }
         if (added > 0) {
-            append(file(COLLECTED), fresh.toString());
+            File csv = file(COLLECTED);
+            if (!csv.isFile() || csv.length() == 0) {
+                fresh.insert(0, "\uFEFF" + Text.csvRow(COLLECTED_HEADER));   // (the mark lets Excel read the Arabic)
+            }
+            append(csv, fresh.toString());
         }
         return added;
     }
@@ -260,13 +268,22 @@ final class Store {
         return collected.size();
     }
 
-    /** The collected usernames, "@name" one a line, in the order they were first read. */
+    /** The verified accounts' file (CSV: username, name, bio), as it is. */
     synchronized void copyCollected(OutputStream out) throws IOException {
-        StringBuilder text = new StringBuilder();
-        for (String name : readLines(file(COLLECTED))) {
-            text.append('@').append(name).append('\n');
+        try (InputStream in = new FileInputStream(file(COLLECTED))) {
+            byte[] buffer = new byte[16 * 1024];
+            for (int n; (n = in.read(buffer)) > 0; ) {
+                out.write(buffer, 0, n);
+            }
         }
-        out.write(text.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** The username in a CSV row's first cell, or null (the header, a broken line). */
+    private static String usernameIn(String line) {
+        String row = line.startsWith("\uFEFF") ? line.substring(1) : line;
+        int end = row.startsWith("\"") ? row.indexOf('"', 1) : -1;
+        String name = end > 1 ? row.substring(1, end) : null;
+        return name != null && name.matches("[A-Za-z0-9_]{1,15}") ? name : null;
     }
 
     // ---------------------------------------------------------------- results

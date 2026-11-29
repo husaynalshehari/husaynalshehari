@@ -185,15 +185,15 @@ final class Engine {
         return "blue".equals(badge) || "gold".equals(badge) || "grey".equals(badge);
     }
 
-    /** The usernames of the list's verified accounts (the ones its usernames file keeps). */
-    private static List<String> verifiedNames(List<Cell> cells) {
-        List<String> names = new ArrayList<>();
+    /** The list's verified accounts as their file keeps them: {username, name, bio}. */
+    private static List<String[]> verifiedAccounts(List<Cell> cells) {
+        List<String[]> accounts = new ArrayList<>();
         for (Cell cell : cells) {
             if (verified(cell.badge)) {
-                names.add(cell.username);
+                accounts.add(new String[] {cell.username, cell.name, cell.bio});
             }
         }
-        return names;
+        return accounts;
     }
 
     private static boolean badgeWanted(String badge) {
@@ -338,8 +338,8 @@ final class Engine {
                 continue;
             }
             List<Cell> cells = read.cells;
-            int fresh = store.addCollected(verifiedNames(cells));
-            log("      📜 جُمع " + cells.size() + " حساب من القائمة | 🗂️ +" + fresh + " جديد في ملف اليوزرات الموثّقة");
+            int fresh = store.addCollected(verifiedAccounts(cells));
+            log("      📜 جُمع " + cells.size() + " حساب من القائمة | 🗂️ +" + fresh + " جديد في ملف الحسابات الموثّقة");
             int found = 0;
             for (Cell user : cells) {
                 checkStop();
@@ -588,8 +588,8 @@ final class Engine {
             log("      📜 جُمع " + cells.size() + " حساب من القائمة | 🟡 الذهبية: " + gold
                 + (gold > 0 ? " (جديدة: " + (gold - goldDone - goldSeen) + "، مستخرجة سابقًا: " + goldDone
                 + "، فُحص موقعها سابقًا: " + goldSeen + ")" : ""));
-            int fresh = store.addCollected(verifiedNames(cells));
-            log("      🗂️ ملف اليوزرات الموثّقة: +" + fresh + " جديد (المجموع " + store.collectedCount() + " بلا تكرار)");
+            int fresh = store.addCollected(verifiedAccounts(cells));
+            log("      🗂️ ملف الحسابات الموثّقة: +" + fresh + " جديد (المجموع " + store.collectedCount() + " بلا تكرار)");
 
             int found = 0;
             int unopenedHere = 0;
