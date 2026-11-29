@@ -93,7 +93,11 @@ final class Engine {
     private static KeywordJob job = new KeywordJob();
     /** The accounts one direct request asks for: 100 (X's most), 20 if X refuses as many. */
     private static int pageCap = 100;
-    /** The direct way's failures in a row (after 3 the task keeps to the page and its scrolling). */
+    /** The pages X gave with 20 after refusing 100 (twice: 20 for the rest of the task). */
+    private static int smallOnly;
+    /** The lists read on the page since the direct way failed 3 times (it is tried again every 5). */
+    private static int pageLists;
+    /** The direct way's failures in a row (after 3 the page and its scrolling, the direct way tried again every 5 lists). */
     private static int directFails;
     /** The direct «About» check's failures in a row (after 3 the task keeps to the «About» page). */
     private static int aboutFails;
@@ -880,14 +884,18 @@ final class Engine {
         ListRead read = new ListRead();
         String listName = listName(current);
         List<Cell> cells = null;
-        if (directFails < 3) {
-            log("   📂 استخراج " + listName + " (مباشر)...");
+        boolean again = directFails >= 3;
+        if (!again || ++pageLists % 5 == 0) {                   // (after 3 failures in a row: tried again every 5 lists)
+            log("   📂 استخراج " + listName + " (مباشر" + (again ? " - محاولة جديدة" : "") + ")...");
             status("يجلب " + listName + " مباشرة");
             cells = collectAllDirect(current);
             if (cells != null) {
+                if (again) {
+                    log("   ⚡ الطريقة المباشرة عادت تعمل");
+                }
                 directFails = 0;
             } else if (++directFails == 3) {
-                log("   ↩️ الطريقة المباشرة فشلت 3 مرات متتالية - تُستخدم الصفحة والتمرير لبقية المهمة");
+                log("   ↩️ الطريقة المباشرة فشلت 3 مرات متتالية - تُستخدم الصفحة والتمرير، وتُجرّب المباشرة كل 5 قوائم");
             }
         }
         if (cells == null) {
@@ -967,6 +975,8 @@ final class Engine {
     private static void resetTask() {
         directFails = 0;
         pageCap = 100;
+        smallOnly = 0;
+        pageLists = 0;
         aboutFails = 0;
         aboutWorks = false;
         noneState = 0;
@@ -1077,10 +1087,15 @@ final class Engine {
 
     /** Direct extraction of verified followers via GraphQL (no page load / scroll). Falls back if it fails. */
     private static List<Cell> collectAllDirect(String user) {
-        String userId = fetchUserId(user);
-        if (userId == null || userId.isEmpty()) {
+        JSONObject account = accountOf(user);
+        if (account == null) {
             log("      ⚠️ تعذّر جلب معرف المستخدم لـ @" + user + " - سيتم استخدام الطريقة التقليدية");
             return null;
+        }
+        String userId = account.optString("id");
+        boolean locked = account.optBoolean("protected");
+        if ((source == 1 ? account.optLong("following", -1) : account.optLong("followers", -1)) == 0) {
+            return new ArrayList<>();                           // (X counts no one in this list: nothing to read)
         }
         Map<String, Cell> all = new LinkedHashMap<>();
         String cursor = null;
@@ -1090,15 +1105,23 @@ final class Engine {
             int size = pageCap;
             JSONObject pageResult = fetchPage(userId, cursor, size);
             requests++;
-            while (size > 20 && pageResult != null && failed(pageResult)) {   // (X answered: not just slow)
-                size = 20;                                      // (X did not take that many at once: fewer, from now on)
-                pageCap = size;
-                log("      ↩️ X لم يقبل هذا العدد في الطلب الواحد - يُجرّب " + size + " في الطلب");
-                pageResult = fetchPage(userId, cursor, size);
+            if (size > 20 && pageResult != null && failed(pageResult) && !locked) {
+                JSONObject small = fetchPage(userId, cursor, 20);   // (the same page as X's own pages ask it: 20)
                 requests++;
+                if (!failed(small)) {
+                    pageResult = small;
+                    if (++smallOnly >= 2) {                     // (twice X took 20 where it refused 100: 20 from now)
+                        pageCap = 20;
+                        log("      ↩️ X يقبل 20 فقط في الطلب الواحد - يُكمل بـ 20 في الطلب");
+                    }
+                }
             }
             if (failed(pageResult)) {
                 String why = pageResult == null ? "لا رد" : pageResult.optString("error");
+                if (all.isEmpty() && locked) {
+                    log("      🔒 @" + user + " حساب محمي - قائمته لا تظهر");
+                    return new ArrayList<>();
+                }
                 if (all.isEmpty()) {
                     log("      ⚠️ فشل الجلب المباشر (" + why + ") - العودة للطريقة التقليدية");
                     return null;
@@ -1136,6 +1159,10 @@ final class Engine {
             status("يجلب قائمة @" + user + " مباشرة - جُمع " + all.size());
             sleep(800);  // small delay between API pages to avoid rate limit
         }
+        if (all.isEmpty() && locked) {
+            log("      🔒 @" + user + " حساب محمي - قائمته لا تظهر");
+            return new ArrayList<>();
+        }
         if (all.isEmpty()) {
             log("      ⚠️ لم يُقرأ أحد بالطريقة المباشرة - العودة للطريقة التقليدية");
             return null;
@@ -1155,7 +1182,8 @@ final class Engine {
         return page == null || (page.has("error") && !page.isNull("error"));
     }
 
-    private static String fetchUserId(String screenName) {
+    /** The account's data from X (its id, counts, whether it is protected); null when X did not give its id. */
+    private static JSONObject accountOf(String screenName) {
         String script = Scripts.START_FETCH_USER_ID.replace("%SCREEN%", screenName.replace("'", "\'"));
         evaluate(script, 3_000);
         for (int i = 0; i < 20; i++) {  // poll up to ~10s
@@ -1165,7 +1193,7 @@ final class Engine {
                 try {
                     JSONObject obj = new JSONObject((String) val);
                     String id = obj.isNull("id") ? null : obj.optString("id", null);
-                    return id == null || id.isEmpty() || "null".equals(id) ? null : id;
+                    return id == null || id.isEmpty() || "null".equals(id) ? null : obj;
                 } catch (JSONException e) {
                     return null;
                 }

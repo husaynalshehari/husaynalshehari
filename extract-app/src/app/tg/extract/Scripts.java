@@ -176,7 +176,7 @@ final class Scripts {
         + ".then(function(data){try{var r=((data.data||{}).user||{}).result;var leg=r.legacy||{};var core=r.core||{};"
         + "var fc=leg.followers_count,fr=leg.friends_count;"
         + "window.__gqlResult=JSON.stringify({id:r.rest_id,followers:typeof fc==='number'?fc:-1,following:typeof fr==='number'?fr:-1,"
-        + "bio:leg.description||'',name:core.name||leg.name||''});}catch(e){window.__gqlResult=JSON.stringify({id:null});}})"
+        + "bio:leg.description||'',name:core.name||leg.name||'',protected:leg.protected===true||((r.privacy||{}).protected===true)});}catch(e){window.__gqlResult=JSON.stringify({id:null});}})"
         + ".catch(function(){window.__gqlResult=JSON.stringify({id:null});});"
         + "return true;"
         + "})('%SCREEN%')";
