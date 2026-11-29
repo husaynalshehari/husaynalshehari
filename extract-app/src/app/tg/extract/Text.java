@@ -46,6 +46,53 @@ final class Text {
         }
     }
 
+    // Cities people write as their profile's location, by country (same order as CODES). With the names above they
+    // make the hints of placeHint, where "عمان" is left out (it is also Amman, in Jordan).
+    private static final String[][] CITIES = {
+        {"riyadh", "jeddah", "jiddah", "mecca", "makkah", "medina", "madinah", "dammam", "khobar", "dhahran", "taif",
+            "tabuk", "abha", "qassim", "buraidah", "buraydah", "hail", "jazan", "jizan", "najran", "yanbu", "jubail",
+            "al ahsa", "alahsa", "hofuf", "الرياض", "جدة", "جده", "مكة", "مكه", "المدينة المنورة", "الدمام", "الخبر",
+            "الظهران", "الطائف", "تبوك", "أبها", "القصيم", "بريدة", "حائل", "جازان", "جيزان", "نجران", "ينبع", "الجبيل",
+            "الأحساء", "الهفوف"},
+        {"ajman", "ras al khaimah", "fujairah", "al ain", "umm al quwain", "عجمان", "رأس الخيمة", "الفجيرة", "العين",
+            "أم القيوين"},
+        {"hawalli", "salmiya", "jahra", "ahmadi", "farwaniya", "حولي", "السالمية", "الجهراء", "الأحمدي", "الفروانية"},
+        {"doha", "lusail", "al wakrah", "الدوحة", "لوسيل", "الوكرة"},
+        {"muscat", "salalah", "sohar", "nizwa", "مسقط", "صلالة", "صحار", "نزوى"},
+        {"manama", "muharraq", "riffa", "المنامة", "المحرق", "الرفاع"},
+    };
+    private static final Pattern[] HINT_FINDERS = new Pattern[KEYS.length];
+
+    static {
+        for (int i = 0; i < KEYS.length; i++) {
+            StringBuilder any = new StringBuilder();
+            for (String[] keys : new String[][] {KEYS[i], CITIES[i]}) {
+                for (String key : keys) {
+                    String plain = normalize(key);
+                    if (plain.equals("عمان")) {
+                        continue;
+                    }
+                    any.append(any.length() > 0 ? "|" : "").append(Pattern.quote(plain));
+                }
+            }
+            HINT_FINDERS[i] = Pattern.compile("(?<![\\p{L}\\p{N}])(?:" + any + ")(?![\\p{L}\\p{N}])");
+        }
+    }
+
+    /** The code of the chosen country a profile's own written location names (its cities too); null when none. */
+    static String placeHint(String location, Set<String> allowed) {
+        String t = normalize(location);
+        if (t.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < CODES.length; i++) {
+            if (allowed.contains(CODES[i]) && HINT_FINDERS[i].matcher(t).find()) {
+                return CODES[i];
+            }
+        }
+        return null;
+    }
+
     /** Lower case, Arabic without its marks and with one kind of alef, single spaces. */
     static String normalize(String text) {
         if (text == null) {

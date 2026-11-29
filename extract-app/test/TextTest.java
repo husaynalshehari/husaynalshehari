@@ -39,6 +39,18 @@ public final class TextTest {
         same(Text.countryOf("مملكة البحرين", all), "bh");
         same(Text.countryOf("Qatar", saudiOnly), null);           // (only the chosen countries)
 
+        // A profile's own written location, as a hint.
+        same(Text.placeHint("Riyadh, KSA", gulf), "sa");
+        same(Text.placeHint("الرياض", gulf), "sa");
+        same(Text.placeHint("جدة - المملكة العربية السعودية", gulf), "sa");
+        same(Text.placeHint("Dubai 🇦🇪", gulf), "ae");
+        same(Text.placeHint("الدوحة", gulf), "qa");
+        same(Text.placeHint("Muscat, Oman", gulf), "om");
+        same(Text.placeHint("عمان، الأردن", gulf), null);          // (Amman: left out)
+        same(Text.placeHint("London", gulf), null);
+        same(Text.placeHint("Manama", gulf), null);                // (Bahrain not chosen)
+        same(Text.placeHint("", gulf), null);
+
         // What the user types as the start account.
         same(Text.cleanHandle("vextrand"), "vextrand");
         same(Text.cleanHandle("@vextrand "), "vextrand");

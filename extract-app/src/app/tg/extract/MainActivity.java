@@ -1449,7 +1449,7 @@ public final class MainActivity extends Activity {
         saved.apply();
         hideKeyboard();
         job.kind = t.kind;
-        job.title = t.one;
+        job.title = t.words == null ? "موثّق" : t.one;    // (no words: nothing matched but the badge)
         job.min = min;
         job.max = max;
         job.followersMore = t.more.isChecked();

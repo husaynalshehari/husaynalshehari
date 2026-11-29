@@ -146,6 +146,25 @@ final class Engine {
         long followers = -1;                             // (-1: not known yet)
         long following = -1;
         boolean fromPage;                                // (read on the page: no bio nor counts)
+        String location = "";                            // (what the profile itself says, not X's country)
+    }
+
+    /** Below this many accounts in its search list, a keyword task asks X the country of any account to fill it. */
+    private static final int FILL_CHECK_BELOW = 5;
+
+    /** The list with the accounts whose own written location names one of the countries first (likelier finds). */
+    private static List<Cell> gulfFirst(List<Cell> cells, Set<String> countries) {
+        List<Cell> first = new ArrayList<>();
+        List<Cell> rest = new ArrayList<>();
+        for (Cell cell : cells) {
+            (Text.placeHint(cell.location, countries) != null ? first : rest).add(cell);
+        }
+        if (first.isEmpty()) {
+            return cells;
+        }
+        log("      🧭 " + first.size() + " حساب موقعه المكتوب في الدول المختارة - يُفحصون أولًا");
+        first.addAll(rest);
+        return first;
     }
 
     // ---------------------------------------------------------------- start and stop
@@ -363,13 +382,16 @@ final class Engine {
             int fresh = store.addCollected(verifiedAccounts(cells));
             log("      📜 جُمع " + cells.size() + " حساب من القائمة | 🗂️ +" + fresh + " جديد في ملف الحسابات الموثّقة");
             int found = 0;
+            if (placed) {
+                cells = gulfFirst(cells, job.countries);
+            }
             aboutAhead.clear();
             aheadCells = placed ? cells : null;
             aheadWanted = cell -> {                             // (what the loop below will ask the country of)
                 if (store.isExtracted(cell.username) || store.isChecked(cell.username)) {
                     return false;
                 }
-                if (store.queueSize() < listSize) {
+                if (store.queueSize() < Math.min(listSize, FILL_CHECK_BELOW)) {
                     return true;
                 }
                 return badgeWanted(cell.badge) && !cell.fromPage && cell.followers >= 0 && withinBounds(cell)
@@ -387,13 +409,16 @@ final class Engine {
                     cached++;
                     continue;
                 }
-                boolean filling = placed && store.queueSize() < listSize;
+                // While the search list is short of its size, accounts whose own written location names a chosen
+                // country fill it (no request for them); X is asked the country of others only when it is nearly empty.
+                boolean notFull = placed && store.queueSize() < listSize;
+                boolean filling = placed && store.queueSize() < Math.min(listSize, FILL_CHECK_BELOW);
                 if (placed && (listFull == null || listFull == filling)) {
                     listFull = !filling;
                     log(filling
-                        ? "      🔎 قائمة البحث " + store.queueSize() + "/" + listSize + " - يُفحص موقع كل الحسابات حتى تكتمل"
-                        : "      📋 قائمة البحث مكتملة (" + store.queueSize() + "/" + listSize + ") - يُفحص موقع حسابات "
-                            + job.title + " المطابقة فقط");
+                        ? "      🔎 قائمة البحث " + store.queueSize() + "/" + listSize + " تكاد تخلص - يُفحص موقع كل الحسابات لملئها"
+                        : "      📋 قائمة البحث " + store.queueSize() + "/" + listSize + " - يُفحص موقع حسابات " + job.title
+                            + " المطابقة فقط، وتُملأ القائمة بمن موقعه المكتوب في الدول المختارة");
                 }
                 boolean badgeOk = badgeWanted(user.badge);
                 boolean needData = user.fromPage || user.followers < 0;
@@ -440,11 +465,22 @@ final class Engine {
                 }
                 checkedNow++;
                 if (!kept) {
+                    String written = notFull ? Text.placeHint(user.location, job.countries) : null;
+                    if (written != null) {                      // (its own written location: nothing asked of X)
+                        store.addChecked(user.username);
+                        if (store.addToQueue(user.username, listSize)) {
+                            fillers.add(user.username.toLowerCase(Locale.ROOT));
+                            filled++;
+                            log("      ➕ @" + user.username + " - موقعه المكتوب: " + user.location + "، أُضيف لملء قائمة البحث ("
+                                + store.queueSize() + "/" + listSize + ")");
+                        }
+                        continue;
+                    }
                     if (!filling) {
                         store.addChecked(user.username);
                         continue;
                     }
-                    // The search list is short: an account of the chosen countries fills it, whatever it is.
+                    // The search list is nearly empty: an account of the chosen countries fills it, whatever it is.
                     Place place = placeOf(user.username, job.countries);
                     if (place.end != null) {
                         return place.end;
@@ -628,6 +664,7 @@ final class Engine {
 
             int found = 0;
             int unopenedHere = 0;
+            cells = gulfFirst(cells, allowed);
             aboutAhead.clear();
             aheadCells = cells;
             aheadWanted = cell -> {                             // (what the loop below will ask the country of)
@@ -1293,11 +1330,16 @@ final class Engine {
     private static List<Cell> collectAllDirect(String user) {
         JSONObject account = accountOf(user);
         if (account == null) {
+            sleep(2_000);
+            account = accountOf(user);                          // (once more: a slow answer is no failure)
+        }
+        if (account == null) {
             log("      ⚠️ تعذّر جلب معرف المستخدم لـ @" + user + " - سيتم استخدام الطريقة التقليدية");
             return null;
         }
         String userId = account.optString("id");
         boolean locked = account.optBoolean("protected");
+        long expected = source == 1 ? account.optLong("following", -1) : source == 2 ? account.optLong("followers", -1) : -1;
         if ((source == 1 ? account.optLong("following", -1) : account.optLong("followers", -1)) == 0) {
             return new ArrayList<>();                           // (X counts no one in this list: nothing to read)
         }
@@ -1347,10 +1389,14 @@ final class Engine {
                     cell.badge = u.optString("badge");
                     cell.followers = u.optLong("followers", -1);
                     cell.following = u.optLong("following", -1);
+                    cell.location = u.optString("location", "");
                     if (cell.username != null && !cell.username.isEmpty()) {
                         all.put(cell.username.toLowerCase(Locale.ROOT), cell);
                     }
                 }
+            }
+            if (expected > 0 && all.size() >= expected) {
+                break;                                          // (as many as X counts in the list: its end)
             }
             String next = pageResult.optString("cursor", null);
             if (next == null || next.isEmpty() || "null".equals(next) || next.equals(cursor)) {
