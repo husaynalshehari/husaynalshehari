@@ -180,10 +180,26 @@ final class Engine {
         return true;
     }
 
+    /** Blue, gold or grey: any of X's badges. */
+    private static boolean verified(String badge) {
+        return "blue".equals(badge) || "gold".equals(badge) || "grey".equals(badge);
+    }
+
+    /** The usernames of the list's verified accounts (the ones its usernames file keeps). */
+    private static List<String> verifiedNames(List<Cell> cells) {
+        List<String> names = new ArrayList<>();
+        for (Cell cell : cells) {
+            if (verified(cell.badge)) {
+                names.add(cell.username);
+            }
+        }
+        return names;
+    }
+
     private static boolean badgeWanted(String badge) {
         switch (job.badge) {
             case 1:
-                return "blue".equals(badge) || "gold".equals(badge) || "grey".equals(badge);
+                return verified(badge);
             case 2:
                 return "blue".equals(badge);
             case 3:
@@ -322,12 +338,8 @@ final class Engine {
                 continue;
             }
             List<Cell> cells = read.cells;
-            List<String> names = new ArrayList<>();
-            for (Cell cell : cells) {
-                names.add(cell.username);
-            }
-            int fresh = store.addCollected(names);
-            log("      📜 جُمع " + cells.size() + " حساب من القائمة | 🗂️ +" + fresh + " جديد في ملف كل اليوزرات");
+            int fresh = store.addCollected(verifiedNames(cells));
+            log("      📜 جُمع " + cells.size() + " حساب من القائمة | 🗂️ +" + fresh + " جديد في ملف اليوزرات الموثّقة");
             int found = 0;
             for (Cell user : cells) {
                 checkStop();
@@ -576,12 +588,8 @@ final class Engine {
             log("      📜 جُمع " + cells.size() + " حساب من القائمة | 🟡 الذهبية: " + gold
                 + (gold > 0 ? " (جديدة: " + (gold - goldDone - goldSeen) + "، مستخرجة سابقًا: " + goldDone
                 + "، فُحص موقعها سابقًا: " + goldSeen + ")" : ""));
-            List<String> names = new ArrayList<>();
-            for (Cell cell : cells) {
-                names.add(cell.username);
-            }
-            int fresh = store.addCollected(names);
-            log("      🗂️ ملف كل اليوزرات: +" + fresh + " جديد (المجموع " + store.collectedCount() + " بلا تكرار)");
+            int fresh = store.addCollected(verifiedNames(cells));
+            log("      🗂️ ملف اليوزرات الموثّقة: +" + fresh + " جديد (المجموع " + store.collectedCount() + " بلا تكرار)");
 
             int found = 0;
             int unopenedHere = 0;

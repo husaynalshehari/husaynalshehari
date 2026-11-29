@@ -404,8 +404,8 @@ public final class MainActivity extends Activity {
         add(card, clearButton, 8);
         collectedText = text("", 13, INK, false);
         add(card, collectedText, 14);
-        collectedButton = secondary("⬇  تنزيل كل اليوزرات المجموعة");
-        collectedButton.setOnClickListener(v -> saveCollectedOf(store, "all-usernames"));
+        collectedButton = secondary("⬇  تنزيل كل اليوزرات الموثّقة");
+        collectedButton.setOnClickListener(v -> saveCollectedOf(store, "verified-usernames"));
         add(card, collectedButton, 6);
         add(card, text("ملف CSV يفتح في Excel و Google Sheets. لا يُرسل شيء إلى أي خادم: كل شيء على جوالك.", 12, MUTED, false), 8);
         return card;
@@ -482,7 +482,7 @@ public final class MainActivity extends Activity {
         enable(editResultsButton, !running);
         enable(clearButton, count > 0 && !running);
         int everyone = store.collectedCount();
-        collectedText.setText("كل اليوزرات المجموعة من صفحات المتابعين (بلا تكرار): " + everyone);
+        collectedText.setText("كل اليوزرات الموثّقة المجموعة من القوائم (بلا تكرار): " + everyone);
         enable(collectedButton, everyone > 0);
 
         String log = Engine.logText(150, true);
@@ -947,7 +947,7 @@ public final class MainActivity extends Activity {
         saveDownload(base + "-" + stamp() + ".txt", "text/plain", out -> out.write(data), () -> saveSearchListOf(list, base));
     }
 
-    /** Every username a task read from the lists, once each, in a text file in «Downloads». */
+    /** Every verified username a task read from the lists, once each, in a text file in «Downloads». */
     private void saveCollectedOf(Store list, String base) {
         if (list.collectedCount() == 0) {
             return;
@@ -1249,8 +1249,8 @@ public final class MainActivity extends Activity {
             12, MUTED, false), 8);
         t.collectedText = text("", 13, INK, false);
         add(results, t.collectedText, 12);
-        t.collected = secondary("⬇  تنزيل كل اليوزرات المجموعة");
-        t.collected.setOnClickListener(v -> saveCollectedOf(t.store, t.file + "-all-usernames"));
+        t.collected = secondary("⬇  تنزيل كل اليوزرات الموثّقة");
+        t.collected.setOnClickListener(v -> saveCollectedOf(t.store, t.file + "-verified-usernames"));
         add(results, t.collected, 6);
         list.addView(results);
 
@@ -1328,7 +1328,7 @@ public final class MainActivity extends Activity {
         enable(t.editList, !running);
         enable(t.saveList, t.store.queueSize() > 0);
         int everyone = t.store.collectedCount();
-        t.collectedText.setText("كل اليوزرات المجموعة من القوائم (بلا تكرار): " + everyone);
+        t.collectedText.setText("كل اليوزرات الموثّقة المجموعة من القوائم (بلا تكرار): " + everyone);
         enable(t.collected, everyone > 0);
         t.log.setText(log.isEmpty() ? "لا شيء بعد." : log);
     }

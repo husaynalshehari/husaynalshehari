@@ -47,7 +47,10 @@ final class Store {
     private final ArrayList<String> queue = new ArrayList<>();
     private final HashSet<String> checked = new HashSet<>();
     private final HashSet<String> extracted = new HashSet<>();
-    /** Every username read from a followers' page, once (lower case), as in collected.txt. */
+    /** The verified accounts' usernames read from the lists, once (lower case), as in their file (the older
+     *  collected.txt, with every account, is left as it was). */
+    private static final String COLLECTED = "verified_collected.txt";
+    /** Every verified username read from the lists, once (lower case), as in COLLECTED. */
     private final HashSet<String> collected = new HashSet<>();
     /** Gold accounts whose country was read for sure (gold_checked.txt): only these are not read again. */
     private final HashSet<String> goldChecked = new HashSet<>();
@@ -91,7 +94,7 @@ final class Store {
         for (String name : readLines(file("extracted.txt"))) {
             extracted.add(name.toLowerCase(Locale.ROOT));
         }
-        for (String name : readLines(file("collected.txt"))) {
+        for (String name : readLines(file(COLLECTED))) {
             collected.add(name.toLowerCase(Locale.ROOT));
         }
         for (String name : readLines(file("gold_checked.txt"))) {
@@ -237,7 +240,7 @@ final class Store {
 
     // ---------------------------------------------------------------- every username read
 
-    /** Adds the usernames not yet in collected.txt (never twice, whatever the case). How many were new. */
+    /** Adds the usernames not yet in the file (never twice, whatever the case). How many were new. */
     synchronized int addCollected(List<String> names) {
         StringBuilder fresh = new StringBuilder();
         int added = 0;
@@ -248,7 +251,7 @@ final class Store {
             }
         }
         if (added > 0) {
-            append(file("collected.txt"), fresh.toString());
+            append(file(COLLECTED), fresh.toString());
         }
         return added;
     }
@@ -260,7 +263,7 @@ final class Store {
     /** The collected usernames, "@name" one a line, in the order they were first read. */
     synchronized void copyCollected(OutputStream out) throws IOException {
         StringBuilder text = new StringBuilder();
-        for (String name : readLines(file("collected.txt"))) {
+        for (String name : readLines(file(COLLECTED))) {
             text.append('@').append(name).append('\n');
         }
         out.write(text.toString().getBytes(StandardCharsets.UTF_8));
