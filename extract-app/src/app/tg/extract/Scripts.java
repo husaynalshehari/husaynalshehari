@@ -210,6 +210,37 @@ final class Scripts {
     static final String POLL_ABOUT_RESULT = "(function(){return window.__aboutResult||null;})()";
 
     /**
+     * START_FETCH_ABOUT for several accounts at once, in parallel: window.__aboutBatch gets each username's
+     * {country, about} or {error}, and window.__aboutLeft counts the answers still to come.
+     */
+    static final String START_FETCH_ABOUT_BATCH =
+        "(function(names){"
+        + "var box={};window.__aboutBatch=box;window.__aboutLeft=names.length;"
+        + "var queryId='zs_jFPFT78rBpXv9Z3U2YQ';"
+        + "var ct0='';try{ct0=(document.cookie.match(/(?:^|; )ct0=([^;]*)/)||[])[1]||'';}catch(ce){}"
+        + "names.forEach(function(username){"
+        + " var put=function(v){if(window.__aboutBatch===box&&!(username in box)){box[username]=v;window.__aboutLeft--;}};"
+        + " var url='https://x.com/i/api/graphql/'+queryId+'/AboutAccountQuery?variables='+encodeURIComponent(JSON.stringify({screenName:username}))+'&features='+encodeURIComponent('{}');"
+        + " fetch(url,{method:'GET',credentials:'include',headers:{'authorization':'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA',"
+        + " 'x-csrf-token':ct0,'x-twitter-active-user':'yes','x-twitter-auth-type':'OAuth2Session','x-twitter-client-language':'en'}})"
+        + " .then(function(r){return r.ok?r.json():{__error:'HTTP '+r.status};})"
+        + " .then(function(data){"
+        + "  if(!data||data.__error){put({error:(data&&data.__error)||'empty'});return;}"
+        + "  var d=data.data||{};"
+        + "  var res=((d.user_result_by_screen_name||{}).result)||((d.user||{}).result)||((d.user_result||{}).result);"
+        + "  if(!res){put({error:'no user'});return;}"
+        + "  var about=res.about_profile||{};"
+        + "  put({country:about.account_based_in||about.accountBasedIn||null,about:!!res.about_profile});"
+        + " })"
+        + " .catch(function(e){put({error:String(e)});});"
+        + "});"
+        + "return true;"
+        + "})(%USERNAMES%)";
+
+    static final String POLL_ABOUT_BATCH =
+        "(function(){return JSON.stringify({left:window.__aboutLeft,results:window.__aboutBatch||{}});})()";
+
+    /**
      * The same list fetch as START_FETCH_VERIFIED for any of X's timeline queries of an account (Following...), with
      * the query id and features found in X's own scripts (FIND_OPERATION). Result in window.__gqlResult.
      */

@@ -99,6 +99,17 @@ final class Engine {
     private static int pageLists;
     /** The direct way's failures in a row (after 3 the page and its scrolling, the direct way tried again every 5 lists). */
     private static int directFails;
+    /** How many accounts' countries are asked of X at once (halved, down to 1, when X asks to slow down). */
+    private static int aboutParallel = 5;
+    /** Countries asked ahead with the current account's, kept until their accounts come up (lower case; "" none). */
+    private static final Map<String, String> aboutAhead = new HashMap<>();
+    private static final String ABOUT_FAILED = "\u0000";       // (asked ahead, no answer: read on the page)
+    /** The list being checked, the account at hand, and which of the next ones will need their country. */
+    private static List<Cell> aheadCells;
+    private static int aheadAt;
+    private static java.util.function.Predicate<Cell> aheadWanted;
+    /** The last country came from the ones asked ahead (no request for it: no pause after it). */
+    private static boolean placeFromAhead;
     /** The direct «About» check's failures in a row (after 3 the task keeps to the «About» page). */
     private static int aboutFails;
     private static boolean aboutWorks;
@@ -194,6 +205,12 @@ final class Engine {
             }
         }
         return accounts;
+    }
+
+    /** The account's followers within the keyword task's bounds (and above whom it follows, if asked). */
+    private static boolean withinBounds(Cell user) {
+        return user.followers >= job.min && (job.max <= 0 || user.followers <= job.max)
+            && (!job.followersMore || user.followers > user.following);
     }
 
     private static boolean badgeWanted(String badge) {
@@ -341,7 +358,21 @@ final class Engine {
             int fresh = store.addCollected(verifiedAccounts(cells));
             log("      📜 جُمع " + cells.size() + " حساب من القائمة | 🗂️ +" + fresh + " جديد في ملف الحسابات الموثّقة");
             int found = 0;
-            for (Cell user : cells) {
+            aboutAhead.clear();
+            aheadCells = placed ? cells : null;
+            aheadWanted = cell -> {                             // (what the loop below will ask the country of)
+                if (store.isExtracted(cell.username) || store.isChecked(cell.username)) {
+                    return false;
+                }
+                if (store.queueSize() < listSize) {
+                    return true;
+                }
+                return badgeWanted(cell.badge) && !cell.fromPage && cell.followers >= 0 && withinBounds(cell)
+                    && (job.words.isEmpty() || Text.mentions(cell.username + " " + cell.name + " " + cell.bio, job.words));
+            };
+            for (int index = 0; index < cells.size(); index++) {
+                Cell user = cells.get(index);
+                aheadAt = index;
                 checkStop();
                 if (store.isExtracted(user.username)) {
                     duplicates++;
@@ -394,8 +425,7 @@ final class Engine {
                         if (!badgeOk) {
                             notVerified++;                      // (it may widen the search, but it is not kept)
                             kept = false;
-                        } else if (user.followers < job.min || (job.max > 0 && user.followers > job.max)
-                            || (job.followersMore && user.followers <= user.following)) {
+                        } else if (!withinBounds(user)) {
                             outside++;
                             kept = false;
                             log("      ⏭️ @" + user.username + " - " + job.title + " | متابعوه " + user.followers + " | يتابع "
@@ -427,7 +457,7 @@ final class Engine {
                         log("      ➕ @" + user.username + " - من " + Text.nameOf(place.country) + "، أُضيف لملء قائمة البحث ("
                             + store.queueSize() + "/" + listSize + ")");
                     }
-                    sleep(2_000);
+                    sleep(placeFromAhead ? 300 : 2_000);
                     continue;
                 }
                 String countryName = null;
@@ -447,7 +477,7 @@ final class Engine {
                         elsewhere++;
                         log("      ❌ @" + user.username + " - " + job.title + "، "
                             + (place.location.isEmpty() ? "لا يوجد موقع مذكور" : place.location));
-                        sleep(2_000);
+                        sleep(placeFromAhead ? 300 : 2_000);
                         continue;
                     }
                     countryName = Text.nameOf(place.country);
@@ -469,7 +499,7 @@ final class Engine {
                     + (countryName != null ? " من " + countryName : "") + " | متابعوه " + user.followers + " | يتابع "
                     + user.following + " - تم الاستخراج (" + done + "/" + count + ")");
                 if (placed) {
-                    sleep(2_000);
+                    sleep(placeFromAhead ? 300 : 2_000);
                 }
             }
             if (found > 0) {
@@ -593,7 +623,22 @@ final class Engine {
 
             int found = 0;
             int unopenedHere = 0;
-            for (Cell user : cells) {
+            aboutAhead.clear();
+            aheadCells = cells;
+            aheadWanted = cell -> {                             // (what the loop below will ask the country of)
+                if (store.isExtracted(cell.username)) {
+                    return false;
+                }
+                boolean goldCell = "gold".equals(cell.badge);
+                if (goldCell ? store.isGoldChecked(cell.username) : store.isChecked(cell.username)) {
+                    return false;
+                }
+                return store.queueSize() < listSize
+                    || (goldCell && (goldMaxFollowers <= 0 || cell.followers < 0 || cell.followers < goldMaxFollowers));
+            };
+            for (int index = 0; index < cells.size(); index++) {
+                Cell user = cells.get(index);
+                aheadAt = index;
                 checkStop();
                 boolean filling = store.queueSize() < listSize;
                 listFull = tellList(listFull, !filling, store.queueSize(), listSize);
@@ -657,7 +702,7 @@ final class Engine {
                             notGold++;
                             log("      ⏭️ @" + user.username + " - ليس ذهبي (تخطي)");
                         }
-                        sleep(3_000);
+                        sleep(placeFromAhead ? 300 : 3_000);
                         continue;
                     }
                     if (done >= count) {
@@ -701,7 +746,7 @@ final class Engine {
                         log("▶️ استئناف...");
                     }
                 }
-                sleep(3_000);
+                sleep(placeFromAhead ? 300 : 3_000);
             }
 
             if (unopenedHere > 0) {
@@ -804,47 +849,112 @@ final class Engine {
     }
 
     /**
-     * The country from X's «About» data, asked with the page's session (no page load). Null when it gave none (then
-     * the «About» page is read). After 3 failures in a row, it is not asked again in the task.
+     * The country from X's «About» data, asked with the page's session (no page load), together with the next
+     * accounts of the list whose country will be needed (in parallel, aboutParallel at once): theirs are kept for when
+     * they come up. Null when X gave none for this account (then the «About» page is read). After 3 failures of
+     * every account asked, in a row, it is not asked again in the task.
      */
     private static String aboutDirect(String user) {
-        evaluate(Scripts.START_FETCH_ABOUT.replace("%USERNAME%", user), 3_000);
-        String error = "لا رد";
-        for (int i = 0; i < 30; i++) {                          // (up to about 15 s)
-            sleep(500);
-            Object value = evaluate(Scripts.POLL_ABOUT_RESULT, 2_000);
-            if (!(value instanceof String)) {
-                continue;
-            }
-            try {
-                JSONObject result = new JSONObject((String) value);
-                if (result.isNull("error")) {
-                    aboutFails = 0;
-                    if (!aboutWorks) {
-                        aboutWorks = true;
-                        log("      ⚡ فحص الموقع المباشر يعمل");
+        String key = user.toLowerCase(Locale.ROOT);
+        placeFromAhead = aboutAhead.containsKey(key);
+        if (placeFromAhead) {
+            String known = aboutAhead.remove(key);
+            return ABOUT_FAILED.equals(known) ? null : known;
+        }
+        for (int round = 0; ; round++) {
+            List<String> batch = new ArrayList<>();
+            batch.add(user);
+            if (aheadCells != null && aheadWanted != null) {
+                for (int i = aheadAt + 1; i < aheadCells.size() && batch.size() < aboutParallel; i++) {
+                    Cell next = aheadCells.get(i);
+                    String nextKey = next.username.toLowerCase(Locale.ROOT);
+                    if (!nextKey.equals(key) && !aboutAhead.containsKey(nextKey) && !batch.contains(next.username)
+                        && aheadWanted.test(next)) {
+                        batch.add(next.username);
                     }
-                    // (Android gives "null" as text for a JSON null: a missing country is never taken as a place)
-                    String country = result.isNull("country") ? "" : result.optString("country", "").trim();
-                    if (!country.isEmpty()) {
-                        return country;
-                    }
-                    // X's «About» data without a country: none is shown for the account (""). Without the data at
-                    // all, the page is read instead (null).
-                    return result.optBoolean("about") ? "" : null;
                 }
-                error = result.optString("error", "خطأ");
-            } catch (JSONException e) {
-                error = "رد غير مفهوم";
             }
-            break;
+            JSONArray names = new JSONArray();
+            for (String name : batch) {
+                names.put(name);
+            }
+            evaluate(Scripts.START_FETCH_ABOUT_BATCH.replace("%USERNAMES%", names.toString()), 3_000);
+            JSONObject results = null;
+            for (int i = 0; i < 40; i++) {                      // (up to about 20 s)
+                sleep(500);
+                Object value = evaluate(Scripts.POLL_ABOUT_BATCH, 2_000);
+                if (value instanceof String) {
+                    try {
+                        JSONObject poll = new JSONObject((String) value);
+                        results = poll.optJSONObject("results");
+                        if (poll.optInt("left", 1) <= 0) {
+                            break;
+                        }
+                    } catch (JSONException e) {
+                        // (asked again)
+                    }
+                }
+            }
+            int answered = 0;
+            boolean slowDown = false;
+            boolean mineKnown = false;
+            String mine = null;
+            String error = "لا رد";
+            for (String name : batch) {
+                JSONObject result = results == null ? null : results.optJSONObject(name);
+                if (result == null) {
+                    continue;                                   // (no answer in time: asked again when it comes up)
+                }
+                boolean isMine = name.equalsIgnoreCase(user);
+                if (!result.isNull("error")) {
+                    error = result.optString("error", "خطأ");
+                    if (error.contains("429")) {
+                        slowDown = true;                        // (asked again after the pause)
+                    } else if (!isMine) {
+                        aboutAhead.put(name.toLowerCase(Locale.ROOT), ABOUT_FAILED);
+                    }
+                    continue;
+                }
+                answered++;
+                // (Android gives "null" as text for a JSON null: a missing country is never taken as a place)
+                String country = result.isNull("country") ? "" : result.optString("country", "").trim();
+                // X's «About» data without a country: none is shown for the account (""). Without the data at all,
+                // the page is read instead (null).
+                String place = !country.isEmpty() ? country : result.optBoolean("about") ? "" : null;
+                if (isMine) {
+                    mine = place;
+                    mineKnown = true;
+                } else {
+                    aboutAhead.put(name.toLowerCase(Locale.ROOT), place == null ? ABOUT_FAILED : place);
+                }
+            }
+            if (answered > 0) {
+                aboutFails = 0;
+                if (!aboutWorks) {
+                    aboutWorks = true;
+                    log("      ⚡ فحص الموقع المباشر يعمل (" + batch.size() + " حسابات في المرة)");
+                }
+            }
+            if (slowDown) {
+                aboutParallel = Math.max(1, aboutParallel / 2);
+                log("   ⏸️ X طلب التمهل (طلبات كثيرة) - توقف دقيقة، ثم " + aboutParallel + " في المرة");
+                pause(60_000);
+                if (!mineKnown && round == 0) {
+                    continue;                                   // (this account asked again, once)
+                }
+            }
+            if (mineKnown) {
+                return mine;
+            }
+            if (answered == 0 && !slowDown) {                   // (X asking to slow down is no failure of the way)
+                aboutFails++;
+                log("      ⚠️ فحص الموقع المباشر لـ @" + user + " فشل (" + error + ") - تُفتح صفحة «حول»");
+                if (aboutFails == 3) {
+                    log("   ↩️ فحص الموقع المباشر فشل 3 مرات متتالية - تُستخدم صفحة «حول» لبقية المهمة");
+                }
+            }
+            return null;
         }
-        aboutFails++;
-        log("      ⚠️ فحص الموقع المباشر لـ @" + user + " فشل (" + error + ") - تُفتح صفحة «حول»");
-        if (aboutFails == 3) {
-            log("   ↩️ فحص الموقع المباشر فشل 3 مرات متتالية - تُستخدم صفحة «حول» لبقية المهمة");
-        }
-        return null;
     }
 
     /**
@@ -852,6 +962,7 @@ final class Engine {
      * its details (the date joined...) but no country; null when it did not open or show its details in time.
      */
     private static String locationFromPage(String user) {
+        placeFromAhead = false;
         String path = "/" + user + "/about";
         if (navigate("https://x.com" + path, path, 30_000) != OK) {
             return null;
@@ -984,6 +1095,11 @@ final class Engine {
         directFails = 0;
         pageCap = 100;
         smallOnly = 0;
+        aboutParallel = 5;
+        aboutAhead.clear();
+        aheadCells = null;
+        aheadWanted = null;
+        placeFromAhead = false;
         pageLists = 0;
         aboutFails = 0;
         aboutWorks = false;
