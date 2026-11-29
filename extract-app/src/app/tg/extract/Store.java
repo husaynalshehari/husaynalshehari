@@ -39,6 +39,7 @@ final class Store {
         "اليوزر", "الاسم", "النبذة", "المتابعون", "يتابع", "رابط الحساب", "صورة الحساب", "وُجد عبر", "وقت الاستخراج", "الدولة"};
     private static Store cryptoInstance;
     private static Store businessInstance;
+    private static Store gulfInstance;
 
     private final String prefix;
     private final String[] header;
@@ -77,6 +78,14 @@ final class Store {
             businessInstance = new Store(context.getApplicationContext(), "exec_", BUSINESS_HEADER);
         }
         return businessInstance;
+    }
+
+    /** The verified Gulf accounts task's own files (gulf_...): the business people's columns, country last. */
+    static synchronized Store gulf(Context context) {
+        if (gulfInstance == null) {
+            gulfInstance = new Store(context.getApplicationContext(), "gulf_", BUSINESS_HEADER);
+        }
+        return gulfInstance;
     }
 
     private Store(Context app, String prefix, String[] header) {

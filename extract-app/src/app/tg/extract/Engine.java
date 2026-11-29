@@ -80,9 +80,9 @@ final class Engine {
 
     /** A keyword task's choices (Crypto, business people). */
     static final class KeywordJob {
-        int kind = 1;                                           // (the page it belongs to: 1 crypto, 2 business people)
+        int kind = 1;                                           // (its page: 1 crypto, 2 business people, 3 verified)
         String title = "crypto";
-        List<Pattern> words = new ArrayList<>();
+        List<Pattern> words = new ArrayList<>();                // (none: any bio)
         long min;
         long max;                                               // (0: no limit)
         boolean followersMore;
@@ -384,7 +384,7 @@ final class Engine {
                         user.followers = data.optLong("followers", -1);
                         user.following = data.optLong("following", -1);
                     }
-                    if (!Text.mentions(user.username + " " + user.name + " " + user.bio, job.words)) {
+                    if (!job.words.isEmpty() && !Text.mentions(user.username + " " + user.name + " " + user.bio, job.words)) {
                         notMatching++;
                         kept = false;
                     } else {
