@@ -101,8 +101,8 @@ final class Engine {
     private static int pageLists;
     /** The direct way's failures in a row (after 3 the page and its scrolling, the direct way tried again every 5 lists). */
     private static int directFails;
-    /** How many accounts' countries are asked of X at once (halved, down to 1, when X asks to slow down). */
-    private static int aboutParallel = 5;
+    /** How many accounts' countries are asked of X at once: one (the user's choice, X's limit being small). */
+    private static final int ABOUT_PARALLEL = 1;
     /** Countries asked ahead with the current account's, kept until their accounts come up (lower case; "" none). */
     private static final Map<String, String> aboutAhead = new HashMap<>();
     private static final String ABOUT_FAILED = "\u0000";       // (asked ahead, no answer: read on the page)
@@ -889,15 +889,14 @@ final class Engine {
                 return "";
             }
         }
-        return locationFromPage(user);
+        return pageOrWait(user);
     }
 
     /**
-     * The country from X's «About» data, asked with the page's session (no page load), together with the next
-     * accounts of the list whose country will be needed (in parallel, aboutParallel at once): theirs are kept for when
-     * they come up. X's own count of what is left of its limit is followed: at 0 the task waits for the limit to renew.
-     * Null when X gave none for this account (then the «About» page is read). After 3 failures of every account asked,
-     * in a row, it is not asked again in the task.
+     * The country from X's «About» data, asked with the page's session (no page load), one account at a time (with
+     * ABOUT_PARALLEL above 1, the next accounts' too, kept for when they come up). While X's limit is used up (by its
+     * own numbers) nothing is asked: null, and the «About» page is read instead. Null too when X gave none for this
+     * account. After 3 failures in a row (X's refusals for its limit aside), it is not asked again in the task.
      */
     private static String aboutDirect(String user) {
         String key = user.toLowerCase(Locale.ROOT);
@@ -906,129 +905,140 @@ final class Engine {
             String known = aboutAhead.remove(key);
             return ABOUT_FAILED.equals(known) ? null : known;
         }
-        for (int round = 0; ; round++) {
-            if (aboutRemaining == 0) {                          // (X would refuse the next one: its limit renews first)
-                waitForAboutLimit("   ⏸️ انتهى حد فحص الموقع عند X" + limitText());
-            }
-            int room = aboutRemaining > 0 ? (int) Math.min(aboutParallel, aboutRemaining) : aboutParallel;
-            List<String> batch = new ArrayList<>();
-            batch.add(user);
-            if (aheadCells != null && aheadWanted != null) {
-                for (int i = aheadAt + 1; i < aheadCells.size() && batch.size() < room; i++) {
-                    Cell next = aheadCells.get(i);
-                    String nextKey = next.username.toLowerCase(Locale.ROOT);
-                    if (!nextKey.equals(key) && !aboutAhead.containsKey(nextKey) && !batch.contains(next.username)
-                        && aheadWanted.test(next)) {
-                        batch.add(next.username);
-                    }
-                }
-            }
-            status("يفحص موقع @" + user + (batch.size() > 1 ? " و" + (batch.size() - 1) + " بعده" : "")
-                + (aboutRemaining >= 0 ? " | المتبقي من حد X: " + aboutRemaining : ""));
-            JSONArray names = new JSONArray();
-            for (String name : batch) {
-                names.put(name);
-            }
-            evaluate(Scripts.START_FETCH_ABOUT_BATCH.replace("%USERNAMES%", names.toString()), 3_000);
-            JSONObject results = null;
-            for (int i = 0; i < 40; i++) {                      // (up to about 20 s)
-                sleep(500);
-                Object value = evaluate(Scripts.POLL_ABOUT_BATCH, 2_000);
-                if (value instanceof String) {
-                    try {
-                        JSONObject poll = new JSONObject((String) value);
-                        results = poll.optJSONObject("results");
-                        if (poll.optInt("left", 1) <= 0) {
-                            break;
-                        }
-                    } catch (JSONException e) {
-                        // (asked again)
-                    }
-                }
-            }
-            int answered = 0;
-            boolean slowDown = false;
-            boolean mineKnown = false;
-            String mine = null;
-            String error = "لا رد";
-            String said = "";
-            long left = -1;
-            for (String name : batch) {
-                JSONObject result = results == null ? null : results.optJSONObject(name);
-                if (result == null) {
-                    continue;                                   // (no answer in time: asked again when it comes up)
-                }
-                JSONObject limits = result.optJSONObject("rl");
-                if (limits != null) {
-                    long remaining = limits.optLong("remaining", -1);
-                    if (remaining >= 0 && (left < 0 || remaining < left)) {
-                        left = remaining;
-                        aboutReset = limits.optLong("reset", aboutReset);
-                    }
-                    if (limits.optLong("limit", -1) > 0) {
-                        aboutLimit = limits.optLong("limit", -1);
-                    }
-                }
-                boolean isMine = name.equalsIgnoreCase(user);
-                if (!result.isNull("error")) {
-                    error = result.optString("error", "خطأ");
-                    if (error.contains("429")) {
-                        slowDown = true;                        // (asked again after the wait)
-                        said = xMessage(result.optString("detail", ""));
-                    } else if (!isMine) {
-                        aboutAhead.put(name.toLowerCase(Locale.ROOT), ABOUT_FAILED);
-                    }
-                    continue;
-                }
-                answered++;
-                // (Android gives "null" as text for a JSON null: a missing country is never taken as a place)
-                String country = result.isNull("country") ? "" : result.optString("country", "").trim();
-                // X's «About» data without a country: none is shown for the account (""). Without the data at all,
-                // the page is read instead (null).
-                String place = !country.isEmpty() ? country : result.optBoolean("about") ? "" : null;
-                if (isMine) {
-                    mine = place;
-                    mineKnown = true;
-                } else {
-                    aboutAhead.put(name.toLowerCase(Locale.ROOT), place == null ? ABOUT_FAILED : place);
-                }
-            }
-            if (left >= 0) {
-                aboutRemaining = left;
-            }
-            if (answered > 0) {
-                aboutFails = 0;
-                if (!aboutWorks) {
-                    aboutWorks = true;
-                    log("      ⚡ فحص الموقع المباشر يعمل (" + batch.size() + " حسابات في المرة)" + limitText());
-                }
-            }
-            if (slowDown) {
-                if (aboutRemaining == 0 && aboutReset > 0) {    // (X's limit is used up: wait until X renews it)
-                    waitForAboutLimit("   ⏸️ X رفض: كثرة الطلبات (HTTP 429" + said + ")" + limitText());
-                } else {                                        // (no numbers from X: fewer at once, after a minute)
-                    aboutParallel = Math.max(1, aboutParallel / 2);
-                    log("   ⏸️ X رفض: كثرة الطلبات (HTTP 429" + said + ")" + limitText() + " - توقف دقيقة، ثم "
-                        + aboutParallel + " في المرة");
-                    pause(60_000);
-                    aboutRemaining = -1;
-                }
-                if (!mineKnown && round == 0) {
-                    continue;                                   // (this account asked again, once)
-                }
-            }
-            if (mineKnown) {
-                return mine;
-            }
-            if (answered == 0 && !slowDown) {                   // (X asking to slow down is no failure of the way)
-                aboutFails++;
-                log("      ⚠️ فحص الموقع المباشر لـ @" + user + " فشل (" + error + ") - تُفتح صفحة «حول»");
-                if (aboutFails == 3) {
-                    log("   ↩️ فحص الموقع المباشر فشل 3 مرات متتالية - تُستخدم صفحة «حول» لبقية المهمة");
-                }
-            }
-            return null;
+        if (aboutLimited()) {
+            return null;                                        // (X would refuse it: the page until the limit renews)
         }
+        int room = aboutRemaining > 0 ? (int) Math.min(ABOUT_PARALLEL, aboutRemaining) : ABOUT_PARALLEL;
+        List<String> batch = new ArrayList<>();
+        batch.add(user);
+        if (aheadCells != null && aheadWanted != null) {
+            for (int i = aheadAt + 1; i < aheadCells.size() && batch.size() < room; i++) {
+                Cell next = aheadCells.get(i);
+                String nextKey = next.username.toLowerCase(Locale.ROOT);
+                if (!nextKey.equals(key) && !aboutAhead.containsKey(nextKey) && !batch.contains(next.username)
+                    && aheadWanted.test(next)) {
+                    batch.add(next.username);
+                }
+            }
+        }
+        status("يفحص موقع @" + user + (batch.size() > 1 ? " و" + (batch.size() - 1) + " بعده" : "")
+            + (aboutRemaining >= 0 ? " | المتبقي من حد X: " + aboutRemaining : ""));
+        JSONArray names = new JSONArray();
+        for (String name : batch) {
+            names.put(name);
+        }
+        evaluate(Scripts.START_FETCH_ABOUT_BATCH.replace("%USERNAMES%", names.toString()), 3_000);
+        JSONObject results = null;
+        for (int i = 0; i < 40; i++) {                          // (up to about 20 s)
+            sleep(500);
+            Object value = evaluate(Scripts.POLL_ABOUT_BATCH, 2_000);
+            if (value instanceof String) {
+                try {
+                    JSONObject poll = new JSONObject((String) value);
+                    results = poll.optJSONObject("results");
+                    if (poll.optInt("left", 1) <= 0) {
+                        break;
+                    }
+                } catch (JSONException e) {
+                    // (asked again)
+                }
+            }
+        }
+        int answered = 0;
+        boolean slowDown = false;
+        boolean mineKnown = false;
+        String mine = null;
+        String error = "لا رد";
+        String said = "";
+        long left = -1;
+        for (String name : batch) {
+            JSONObject result = results == null ? null : results.optJSONObject(name);
+            if (result == null) {
+                continue;                                       // (no answer in time: asked again when it comes up)
+            }
+            JSONObject limits = result.optJSONObject("rl");
+            if (limits != null) {
+                long remaining = limits.optLong("remaining", -1);
+                if (remaining >= 0 && (left < 0 || remaining < left)) {
+                    left = remaining;
+                    aboutReset = limits.optLong("reset", aboutReset);
+                }
+                if (limits.optLong("limit", -1) > 0) {
+                    aboutLimit = limits.optLong("limit", -1);
+                }
+            }
+            boolean isMine = name.equalsIgnoreCase(user);
+            if (!result.isNull("error")) {
+                error = result.optString("error", "خطأ");
+                if (error.contains("429")) {
+                    slowDown = true;
+                    said = xMessage(result.optString("detail", ""));
+                } else if (!isMine) {
+                    aboutAhead.put(name.toLowerCase(Locale.ROOT), ABOUT_FAILED);
+                }
+                continue;
+            }
+            answered++;
+            // (Android gives "null" as text for a JSON null: a missing country is never taken as a place)
+            String country = result.isNull("country") ? "" : result.optString("country", "").trim();
+            // X's «About» data without a country: none is shown for the account (""). Without the data at all,
+            // the page is read instead (null).
+            String place = !country.isEmpty() ? country : result.optBoolean("about") ? "" : null;
+            if (isMine) {
+                mine = place;
+                mineKnown = true;
+            } else {
+                aboutAhead.put(name.toLowerCase(Locale.ROOT), place == null ? ABOUT_FAILED : place);
+            }
+        }
+        if (left >= 0) {
+            aboutRemaining = left;
+        }
+        if (answered > 0) {
+            aboutFails = 0;
+            if (!aboutWorks) {
+                aboutWorks = true;
+                log("      ⚡ فحص الموقع المباشر يعمل (طلب واحد في كل مرة)" + limitText());
+            }
+        }
+        if (slowDown) {                                         // (X refused for its limit: the page meanwhile)
+            if (!aboutLimited()) {                              // (no numbers from X: a minute before asking it again)
+                aboutRemaining = 0;
+                aboutReset = System.currentTimeMillis() / 1000 + 60;
+            }
+            log("   ↩️ X رفض فحص الموقع: كثرة الطلبات (HTTP 429" + said + ")" + limitText()
+                + " - تُفتح صفحة «حول» حتى يتجدد الحد");
+        }
+        if (mineKnown) {
+            return mine;
+        }
+        if (answered == 0 && !slowDown) {
+            aboutFails++;
+            log("      ⚠️ فحص الموقع المباشر لـ @" + user + " فشل (" + error + ") - تُفتح صفحة «حول»");
+            if (aboutFails == 3) {
+                log("   ↩️ فحص الموقع المباشر فشل 3 مرات متتالية - تُستخدم صفحة «حول» لبقية المهمة");
+            }
+        }
+        return null;
+    }
+
+    /** X's limit of «About» requests is used up now (by its own numbers). */
+    private static boolean aboutLimited() {
+        return aboutRemaining == 0 && aboutReset * 1000 > System.currentTimeMillis();
+    }
+
+    /**
+     * The country on the «About» page; when the page does not show it either while X's limit is used up, the task waits
+     * for the limit to renew and asks again (so that the accounts of that time are not taken as unreadable).
+     */
+    private static String pageOrWait(String user) {
+        String page = locationFromPage(user);
+        if (page != null || !aboutLimited()) {
+            return page;
+        }
+        waitForAboutLimit("   ⏸️ صفحة «حول» لم تُظهر الموقع أيضًا" + limitText());
+        String direct = aboutDirect(user);
+        return direct != null ? direct : locationFromPage(user);
     }
 
     /** Waits until X's limit of «About» requests renews (X's time and 5 s, 1 to 16 minutes), then goes on. */
@@ -1211,7 +1221,6 @@ final class Engine {
         directFails = 0;
         pageCap = 100;
         smallOnly = 0;
-        aboutParallel = 5;
         aboutLimit = -1;
         aboutRemaining = -1;
         aboutReset = 0;
