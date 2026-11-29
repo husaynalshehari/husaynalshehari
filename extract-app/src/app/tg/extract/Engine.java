@@ -108,6 +108,11 @@ final class Engine {
     private static List<Cell> aheadCells;
     private static int aheadAt;
     private static java.util.function.Predicate<Cell> aheadWanted;
+    /** X's numbers for the «About» requests from its last answers: its limit, what is left of it (-1: not known),
+     *  and when it renews (epoch seconds). */
+    private static long aboutLimit = -1;
+    private static long aboutRemaining = -1;
+    private static long aboutReset;
     /** The last country came from the ones asked ahead (no request for it: no pause after it). */
     private static boolean placeFromAhead;
     /** The direct «About» check's failures in a row (after 3 the task keeps to the «About» page). */
@@ -851,8 +856,9 @@ final class Engine {
     /**
      * The country from X's «About» data, asked with the page's session (no page load), together with the next
      * accounts of the list whose country will be needed (in parallel, aboutParallel at once): theirs are kept for when
-     * they come up. Null when X gave none for this account (then the «About» page is read). After 3 failures of
-     * every account asked, in a row, it is not asked again in the task.
+     * they come up. X's own count of what is left of its limit is followed: at 0 the task waits for the limit to renew.
+     * Null when X gave none for this account (then the «About» page is read). After 3 failures of every account asked,
+     * in a row, it is not asked again in the task.
      */
     private static String aboutDirect(String user) {
         String key = user.toLowerCase(Locale.ROOT);
@@ -862,10 +868,14 @@ final class Engine {
             return ABOUT_FAILED.equals(known) ? null : known;
         }
         for (int round = 0; ; round++) {
+            if (aboutRemaining == 0) {                          // (X would refuse the next one: its limit renews first)
+                waitForAboutLimit("   ⏸️ انتهى حد فحص الموقع عند X" + limitText());
+            }
+            int room = aboutRemaining > 0 ? (int) Math.min(aboutParallel, aboutRemaining) : aboutParallel;
             List<String> batch = new ArrayList<>();
             batch.add(user);
             if (aheadCells != null && aheadWanted != null) {
-                for (int i = aheadAt + 1; i < aheadCells.size() && batch.size() < aboutParallel; i++) {
+                for (int i = aheadAt + 1; i < aheadCells.size() && batch.size() < room; i++) {
                     Cell next = aheadCells.get(i);
                     String nextKey = next.username.toLowerCase(Locale.ROOT);
                     if (!nextKey.equals(key) && !aboutAhead.containsKey(nextKey) && !batch.contains(next.username)
@@ -874,6 +884,8 @@ final class Engine {
                     }
                 }
             }
+            status("يفحص موقع @" + user + (batch.size() > 1 ? " و" + (batch.size() - 1) + " بعده" : "")
+                + (aboutRemaining >= 0 ? " | المتبقي من حد X: " + aboutRemaining : ""));
             JSONArray names = new JSONArray();
             for (String name : batch) {
                 names.put(name);
@@ -900,16 +912,30 @@ final class Engine {
             boolean mineKnown = false;
             String mine = null;
             String error = "لا رد";
+            String said = "";
+            long left = -1;
             for (String name : batch) {
                 JSONObject result = results == null ? null : results.optJSONObject(name);
                 if (result == null) {
                     continue;                                   // (no answer in time: asked again when it comes up)
                 }
+                JSONObject limits = result.optJSONObject("rl");
+                if (limits != null) {
+                    long remaining = limits.optLong("remaining", -1);
+                    if (remaining >= 0 && (left < 0 || remaining < left)) {
+                        left = remaining;
+                        aboutReset = limits.optLong("reset", aboutReset);
+                    }
+                    if (limits.optLong("limit", -1) > 0) {
+                        aboutLimit = limits.optLong("limit", -1);
+                    }
+                }
                 boolean isMine = name.equalsIgnoreCase(user);
                 if (!result.isNull("error")) {
                     error = result.optString("error", "خطأ");
                     if (error.contains("429")) {
-                        slowDown = true;                        // (asked again after the pause)
+                        slowDown = true;                        // (asked again after the wait)
+                        said = xMessage(result.optString("detail", ""));
                     } else if (!isMine) {
                         aboutAhead.put(name.toLowerCase(Locale.ROOT), ABOUT_FAILED);
                     }
@@ -928,17 +954,26 @@ final class Engine {
                     aboutAhead.put(name.toLowerCase(Locale.ROOT), place == null ? ABOUT_FAILED : place);
                 }
             }
+            if (left >= 0) {
+                aboutRemaining = left;
+            }
             if (answered > 0) {
                 aboutFails = 0;
                 if (!aboutWorks) {
                     aboutWorks = true;
-                    log("      ⚡ فحص الموقع المباشر يعمل (" + batch.size() + " حسابات في المرة)");
+                    log("      ⚡ فحص الموقع المباشر يعمل (" + batch.size() + " حسابات في المرة)" + limitText());
                 }
             }
             if (slowDown) {
-                aboutParallel = Math.max(1, aboutParallel / 2);
-                log("   ⏸️ X طلب التمهل (طلبات كثيرة) - توقف دقيقة، ثم " + aboutParallel + " في المرة");
-                pause(60_000);
+                if (aboutRemaining == 0 && aboutReset > 0) {    // (X's limit is used up: wait until X renews it)
+                    waitForAboutLimit("   ⏸️ X رفض: كثرة الطلبات (HTTP 429" + said + ")" + limitText());
+                } else {                                        // (no numbers from X: fewer at once, after a minute)
+                    aboutParallel = Math.max(1, aboutParallel / 2);
+                    log("   ⏸️ X رفض: كثرة الطلبات (HTTP 429" + said + ")" + limitText() + " - توقف دقيقة، ثم "
+                        + aboutParallel + " في المرة");
+                    pause(60_000);
+                    aboutRemaining = -1;
+                }
                 if (!mineKnown && round == 0) {
                     continue;                                   // (this account asked again, once)
                 }
@@ -955,6 +990,48 @@ final class Engine {
             }
             return null;
         }
+    }
+
+    /** Waits until X's limit of «About» requests renews (X's time and 5 s, 1 to 16 minutes), then goes on. */
+    private static void waitForAboutLimit(String why) {
+        long wait = aboutReset > 0 ? aboutReset * 1000 - System.currentTimeMillis() + 5_000 : 60_000;
+        wait = Math.max(60_000, Math.min(wait, 16 * 60_000));
+        log(why + " - انتظار " + ((wait + 59_999) / 60_000) + " دقيقة حتى يتجدد الحد");
+        pause(wait);
+        aboutRemaining = -1;                                    // (known again from X's next answer)
+    }
+
+    /** X's numbers for the «About» requests, as the log shows them ("" when X gave none). */
+    private static String limitText() {
+        if (aboutLimit <= 0 && aboutRemaining < 0) {
+            return "";
+        }
+        StringBuilder text = new StringBuilder(" | حد X: ").append(aboutLimit > 0 ? aboutLimit + " طلب" : "غير معروف");
+        if (aboutRemaining >= 0) {
+            text.append("، المتبقي ").append(aboutRemaining);
+        }
+        if (aboutReset > 0) {
+            long minutes = Math.max(0, (aboutReset * 1000 - System.currentTimeMillis() + 59_999) / 60_000);
+            text.append("، يتجدد بعد ").append(minutes).append(" دقيقة");
+        }
+        return text.toString();
+    }
+
+    /** X's message in an error's body ({"errors":[{"message":...}]}) as "، X: ..."; "" when there is none. */
+    private static String xMessage(String body) {
+        String message;
+        try {
+            JSONArray errors = new JSONObject(body).optJSONArray("errors");
+            JSONObject first = errors == null ? null : errors.optJSONObject(0);
+            message = first == null ? "" : first.optString("message", "");
+        } catch (JSONException e) {
+            message = body.trim();
+        }
+        message = message.replace('\n', ' ');
+        if (message.length() > 80) {
+            message = message.substring(0, 80);
+        }
+        return message.isEmpty() ? "" : "، X: " + message;
     }
 
     /**
@@ -1096,6 +1173,9 @@ final class Engine {
         pageCap = 100;
         smallOnly = 0;
         aboutParallel = 5;
+        aboutLimit = -1;
+        aboutRemaining = -1;
+        aboutReset = 0;
         aboutAhead.clear();
         aheadCells = null;
         aheadWanted = null;

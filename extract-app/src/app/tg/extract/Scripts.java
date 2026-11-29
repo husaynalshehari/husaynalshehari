@@ -211,7 +211,8 @@ final class Scripts {
 
     /**
      * START_FETCH_ABOUT for several accounts at once, in parallel: window.__aboutBatch gets each username's
-     * {country, about} or {error}, and window.__aboutLeft counts the answers still to come.
+     * {country, about} or {error, detail (X's answer)}, each with rl: X's limit numbers from its answer's headers
+     * (limit, remaining, reset; -1 when not given). window.__aboutLeft counts the answers still to come.
      */
     static final String START_FETCH_ABOUT_BATCH =
         "(function(names){"
@@ -223,14 +224,18 @@ final class Scripts {
         + " var url='https://x.com/i/api/graphql/'+queryId+'/AboutAccountQuery?variables='+encodeURIComponent(JSON.stringify({screenName:username}))+'&features='+encodeURIComponent('{}');"
         + " fetch(url,{method:'GET',credentials:'include',headers:{'authorization':'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA',"
         + " 'x-csrf-token':ct0,'x-twitter-active-user':'yes','x-twitter-auth-type':'OAuth2Session','x-twitter-client-language':'en'}})"
-        + " .then(function(r){return r.ok?r.json():{__error:'HTTP '+r.status};})"
-        + " .then(function(data){"
-        + "  if(!data||data.__error){put({error:(data&&data.__error)||'empty'});return;}"
-        + "  var d=data.data||{};"
-        + "  var res=((d.user_result_by_screen_name||{}).result)||((d.user||{}).result)||((d.user_result||{}).result);"
-        + "  if(!res){put({error:'no user'});return;}"
-        + "  var about=res.about_profile||{};"
-        + "  put({country:about.account_based_in||about.accountBasedIn||null,about:!!res.about_profile});"
+        + " .then(function(r){"
+        + "  var h=function(n){var v=Number(r.headers.get(n));return r.headers.get(n)===null||isNaN(v)?-1:v;};"
+        + "  var rl={limit:h('x-rate-limit-limit'),remaining:h('x-rate-limit-remaining'),reset:h('x-rate-limit-reset')};"
+        + "  if(!r.ok){return r.text().then(function(t){put({error:'HTTP '+r.status,detail:String(t||'').slice(0,300),rl:rl});},"
+        + "   function(){put({error:'HTTP '+r.status,rl:rl});});}"
+        + "  return r.json().then(function(data){"
+        + "   var d=(data&&data.data)||{};"
+        + "   var res=((d.user_result_by_screen_name||{}).result)||((d.user||{}).result)||((d.user_result||{}).result);"
+        + "   if(!res){put({error:'no user',rl:rl});return;}"
+        + "   var about=res.about_profile||{};"
+        + "   put({country:about.account_based_in||about.accountBasedIn||null,about:!!res.about_profile,rl:rl});"
+        + "  });"
         + " })"
         + " .catch(function(e){put({error:String(e)});});"
         + "});"
